@@ -13,7 +13,10 @@ const YELLOW = '#ffd84d';
 /* ─────────── 几何 ─────────── */
 
 export function makeGeom(cols, rows, cell, opts = {}) {
-  const ruler = opts.ruler ? Math.max(18, Math.round(cell * 1.5)) : 0;
+  // 标尺区宽度要装得下最长的编号（如 "120"）。
+  // 与 drawRuler 里的字号保持一致，这样标尺不会浪费横向空间也不会挤到网格。
+  const fs = Math.max(7, Math.min(cell * 0.62, 12));
+  const ruler = opts.ruler ? Math.max(18, Math.round(fs * 2.8)) : 0;
   const pad = opts.pad ?? 0;
   return {
     cols, rows, cell, ruler, pad,
@@ -187,16 +190,20 @@ function measureCode(ctx, label, fontSize) {
 }
 
 function drawCodes(ctx, pattern, palette, { cell, ox, oy, view, force = false }) {
-  // 字号随格子缩放，最小 7px 保证手机上能看清
-  const fs = Math.max(7, Math.min(cell * 0.44, 12));
   if (cell < 7) return;
+
+  // 字号要真正跟着格子缩放。
+  // 0.6 的比例让 3 字符色号（如 "A18"）占满格子约 90%，
+  // 上限 14px 防止大格子时字过大。
+  const fs = Math.max(5, Math.min(cell * 0.6, 14));
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.font = `700 ${fs}px -apple-system, "PingFang SC", Helvetica, Arial, sans-serif`;
 
   const { cols, rows } = pattern;
-  const limit = cell * 0.94;
+  // 可用宽度留 12% 余量，避免文字蹭到格子边线
+  const limit = cell * 0.88;
 
   // 先测一次最宽的色号，装不下就整体跳过（避免半张图有号半张没有）
   const widest = palette.reduce(
@@ -220,28 +227,55 @@ function drawCodes(ctx, pattern, palette, { cell, ox, oy, view, force = false })
   }
 }
 
+/**
+ * 绘制标尺（顶部列号 + 左侧行号）。
+ *
+ * 关键：编号的「疏密」必须随格子大小自适应。
+ * 格子窄的时候（缩得很小），每格都标会糊成一片；
+ * 格子宽的时候（放大），如果还按固定每 10 格标一次，
+ * 就会出现「标到 6 后面就没数字了」的情况。
+ *
+ * 做法：根据可用宽度算出一个「每几格标一次」的步长，
+ * 让相邻两个编号之间至少有约 26px 的间距，
+ * 然后取一个好看的整数步长（1/2/5/10/20/50…）。
+ */
+function pickStep(cellSize, minGap = 26) {
+  const raw = Math.ceil(minGap / Math.max(1, cellSize));
+  const nice = [1, 2, 5, 10, 20, 25, 50, 100];
+  for (const n of nice) if (n >= raw) return n;
+  return 100;
+}
+
 function drawRuler(ctx, g, { ox, oy, cell, cols, rows, majorEvery }) {
-  const fs = Math.max(7, Math.min(cell * 0.42, 11));
+  // 字号跟格子走，但不小于 7px（再小手机上就糊了）。
+  // 格子很小（缩小预览）时，字号相对格子会偏大，但至少可读；
+  // 这时步长会自动放大，避免编号互相重叠。
+  const fs = Math.max(7, Math.min(cell * 0.62, 12));
   ctx.font = `700 ${fs}px -apple-system, "PingFang SC", Helvetica, Arial, sans-serif`;
-  ctx.fillStyle = 'rgba(58,46,57,.55)';
-  ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
+  // 疏密步长：保证相邻编号至少隔 fs*2.2 的距离
+  const step = pickStep(cell, fs * 2.2);
+
   // 顶部列号
+  ctx.textAlign = 'center';
   for (let gx = 0; gx < cols; gx++) {
-    const major = (gx + 1) % majorEvery === 0;
-    if (!major && cell < 14) continue;
-    ctx.fillStyle = major ? INK : 'rgba(58,46,57,.4)';
-    ctx.fillText(String(gx + 1), ox + gx * cell + cell / 2, oy - g.ruler / 2);
+    const n = gx + 1;
+    if (n % step !== 0) continue;
+    // 每 majorEvery 格加粗一次，方便数格子
+    const major = n % (step * 5) === 0 || n % majorEvery === 0;
+    ctx.fillStyle = major ? INK : 'rgba(58,46,57,.5)';
+    ctx.fillText(String(n), ox + gx * cell + cell / 2, oy - g.ruler / 2);
   }
 
   // 左侧行号
   ctx.textAlign = 'right';
   for (let gy = 0; gy < rows; gy++) {
-    const major = (gy + 1) % majorEvery === 0;
-    if (!major && cell < 14) continue;
-    ctx.fillStyle = major ? INK : 'rgba(58,46,57,.4)';
-    ctx.fillText(String(gy + 1), ox - g.ruler / 2 + 2, oy + gy * cell + cell / 2);
+    const n = gy + 1;
+    if (n % step !== 0) continue;
+    const major = n % (step * 5) === 0 || n % majorEvery === 0;
+    ctx.fillStyle = major ? INK : 'rgba(58,46,57,.5)';
+    ctx.fillText(String(n), ox - g.ruler / 2 + 2, oy + gy * cell + cell / 2);
   }
 }
 
@@ -266,7 +300,8 @@ export function exportSheet(pattern, palette, meta) {
   // 格子必须足够大，色号才放得下、看得清。
   // 以前固定 1240px 宽，120 列时每格只有 9px，色号全被跳过，
   // 导致大网格的图纸没法照着拼。现在让画布随列数加宽。
-  const MIN_CELL = 20;
+  // 24px 是实测下限：3 个字符的色号（如 "A18"）在 12px 字号下能舒适放下。
+  const MIN_CELL = 24;
   const TARGET_MIN_W = 1240;
   const W = Math.max(TARGET_MIN_W, cols * MIN_CELL + PAD * 2 + rulerW);
   const cell = Math.max(6, Math.floor((W - PAD * 2 - rulerW) / cols));
