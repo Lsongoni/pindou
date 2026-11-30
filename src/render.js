@@ -311,11 +311,14 @@ function drawRuler(ctx, g, { ox, oy, cell, cols, rows, majorEvery }) {
 export function exportSheet(pattern, palette, meta) {
   const {
     paletteLabel = 'MARD 221 色',
-    codeMax = 40,
+    // 由调用方按当前排序方式传入，保证导出与界面一致。
+    // 不传则退回默认的「按数量」顺序。
+    colors = pattern.usedColors,
+    sortLabel = '按用量从多到少',
   } = meta || {};
 
   const { cols, rows } = pattern;
-  const used = pattern.usedColors;
+  const used = colors;
 
   const PAD = 34;
   const rulerW = 26;
@@ -430,7 +433,7 @@ export function exportSheet(pattern, palette, meta) {
 
   ctx.font = '700 18px -apple-system, "PingFang SC", Helvetica, Arial, sans-serif';
   ctx.fillStyle = 'rgba(58,46,57,.5)';
-  ctx.fillText('按用量从多到少', PAD + 128, legendY + 30);
+  ctx.fillText(sortLabel, PAD + 128, legendY + 30);
 
   const listTop = legendY + 54;
   const colW = (contentW - legendGap) / legendCols;
@@ -472,7 +475,7 @@ export function exportSheet(pattern, palette, meta) {
     ctx.fillStyle = 'rgba(58,46,57,.55)';
     ctx.font = '700 18px -apple-system, "PingFang SC", Helvetica, Arial, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(`…另有 ${used.length - shown.length} 色，见「导出清单」`, PAD, H - FOOT_H + 4);
+    ctx.fillText(`…另有 ${used.length - shown.length} 色未列出`, PAD, H - FOOT_H + 4);
   }
 
   /* 页脚 */
@@ -494,23 +497,4 @@ export function canvasToBlob(canvas) {
     if (canvas.toBlob) canvas.toBlob((b) => resolve(b), 'image/png');
     else resolve(null);
   });
-}
-
-/* ─────────── 清单导出 ─────────── */
-
-export function buildCsv(pattern, palette, meta) {
-  const { paletteLabel = 'MARD', title = '拼豆图纸' } = meta || {};
-  const lines = [];
-  lines.push(`图纸,${title}`);
-  lines.push(`色卡,${paletteLabel}`);
-  lines.push(`网格,${pattern.cols} x ${pattern.rows}`);
-  lines.push(`总豆数,${pattern.total}`);
-  lines.push(`用色数,${pattern.usedColors.length}`);
-  lines.push('');
-  lines.push('序号,色号,HEX,数量,占比');
-  pattern.usedColors.forEach((c, i) => {
-    const pct = ((c.count / pattern.total) * 100).toFixed(1) + '%';
-    lines.push(`${i + 1},${c.code},${c.hex},${c.count},${pct}`);
-  });
-  return '\ufeff' + lines.join('\r\n');
 }

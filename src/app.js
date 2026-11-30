@@ -10,7 +10,7 @@ import {
   summarize,
   DEFAULT_ADJUST,
 } from './engine.js';
-import { drawPattern, exportSheet, buildCsv, makeGeom } from './render.js';
+import { drawPattern, exportSheet, makeGeom } from './render.js';
 
 /* ─────────── 元素 ─────────── */
 const $ = (id) => document.getElementById(id);
@@ -69,7 +69,6 @@ const els = {
   legendSub: $('legendSub'),
 
   savePng: $('savePng'),
-  saveCsv: $('saveCsv'),
 
   sheetOverlay: $('sheetOverlay'),
   sheetImg: $('sheetImg'),
@@ -196,7 +195,6 @@ function clearImage() {
   els.thumbRow.hidden = true;
   els.stageEmpty.hidden = false;
   els.savePng.disabled = true;
-  els.saveCsv.disabled = true;
   els.totalBeads.textContent = '—';
   els.totalColors.textContent = '—';
   els.gridSize.textContent = '—';
@@ -383,7 +381,6 @@ function regenerate() {
 
   els.stageEmpty.hidden = true;
   els.savePng.disabled = false;
-  els.saveCsv.disabled = false;
 
   els.totalBeads.textContent = pattern.total.toLocaleString();
   els.totalColors.textContent = String(pattern.usedColors.length);
@@ -516,6 +513,17 @@ function compareCode(a, b) {
   return Number(pa[2]) - Number(pb[2]);
 }
 
+/**
+ * 按当前选择的顺序返回用色清单。
+ * 图例、导出长图、导出 CSV 都必须走这里，
+ * 否则会出现「界面按色号排、导出却按数量排」的不一致。
+ */
+function sortedColors(pattern) {
+  const list = [...pattern.usedColors];
+  if (state.legendSort === 'code') list.sort(compareCode);
+  return list;
+}
+
 function renderLegend(pattern) {
   const used = pattern.usedColors;
   els.legendSub.textContent = used.length ? `　共 ${used.length} 色 / ${pattern.total} 颗` : '';
@@ -525,8 +533,7 @@ function renderLegend(pattern) {
     return;
   }
 
-  const list = [...used];
-  if (state.legendSort === 'code') list.sort(compareCode);
+  const list = sortedColors(pattern);
 
   const frag = document.createDocumentFragment();
   for (const c of list) {
@@ -839,11 +846,18 @@ window.addEventListener('resize', () => {
 });
 
 /* ─────────── 事件：导出 ─────────── */
+/** 当前排序方式的中文说明，导出的长图和 CSV 都会写上 */
+function currentSortLabel() {
+  return state.legendSort === 'code' ? '按色号排序' : '按用量从多到少';
+}
+
 els.savePng.addEventListener('click', () => {
   if (!state.pattern) return;
   try {
     const { dataUrl } = exportSheet(state.pattern, state.palette, {
       paletteLabel: paletteLabel(),
+      colors: sortedColors(state.pattern),
+      sortLabel: currentSortLabel(),
     });
     els.sheetImg.src = dataUrl;
     els.sheetDownload.href = dataUrl;
@@ -852,21 +866,6 @@ els.savePng.addEventListener('click', () => {
     console.error(err);
     toast('生成长图失败：图片可能太大，把网格调小一点再试');
   }
-});
-
-els.saveCsv.addEventListener('click', () => {
-  if (!state.pattern) return;
-  const csv = buildCsv(state.pattern, state.palette, { paletteLabel: paletteLabel() });
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `拼豆清单-${state.pattern.cols}x${state.pattern.rows}.csv`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 3000);
-  toast('清单已导出');
 });
 
 function closeSheet() {
