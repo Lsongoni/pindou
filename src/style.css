@@ -431,6 +431,44 @@ input[type="range"]::-moz-range-thumb {
 }
 .color-hint[hidden] { display: none; }
 
+/* 数字输入框：替代原来的只读徽标，可直接键入精确数值 */
+.numin {
+  width: 82px;
+  flex: none;
+  padding: 8px 10px;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 900;
+  text-align: center;
+  color: var(--ink);
+  background: var(--yellow);
+  border: 2.5px solid var(--ink);
+  border-radius: 999px;
+  box-shadow: var(--shadow-sm);
+  -moz-appearance: textfield;
+  appearance: textfield;
+  /* 数字等宽，避免输入时宽度跳动 */
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .5px;
+}
+.numin.pink { background: var(--pink); color: #fff; }
+.numin::-webkit-outer-spin-button,
+.numin::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.numin:focus {
+  outline: none;
+  border-color: var(--blue);
+  box-shadow: 0 3px 0 var(--blue);
+}
+/* 输入超范围时的提示 */
+.numin.invalid {
+  background: #ffe0e0;
+  border-color: #e5484d;
+  color: #b91c1c;
+}
+
 /* 小号分段控件 */
 .seg-sm { margin-bottom: 10px; }
 .seg-sm button { padding: 6px 14px; font-size: 12px; }

@@ -92,8 +92,9 @@
       <p class="tip">MARD 是小🍠常见的 A1–M15 色号，对照买豆更方便。</p>
 
       <div class="field">
-        <label>网格宽度（豆子列数）</label>
-        <span class="badge" id="widthVal">32</span>
+        <label for="widthNum">网格宽度（豆子列数）</label>
+        <input type="number" id="widthNum" class="numin" min="8" max="120" step="1" value="32"
+               inputmode="numeric" pattern="[0-9]*" />
       </div>
       <input type="range" id="widthRange" min="8" max="120" step="1" value="32" />
       <div class="range-scale"><span data-at="8">8</span><span data-at="64">64</span><span data-at="120">120</span></div>
@@ -110,8 +111,9 @@
 
       <div id="heightBlock" hidden>
         <div class="field">
-          <label>网格高度（豆子行数）</label>
-          <span class="badge" id="heightVal">48</span>
+          <label for="heightNum">网格高度（豆子行数）</label>
+          <input type="number" id="heightNum" class="numin" min="8" max="120" step="1" value="48"
+                 inputmode="numeric" pattern="[0-9]*" />
         </div>
         <input type="range" id="heightRange" min="8" max="120" step="1" value="48" />
         <div class="range-scale"><span data-at="8">8</span><span data-at="64">64</span><span data-at="120">120</span></div>
@@ -119,8 +121,9 @@
       </div>
 
       <div class="field color-count-row">
-        <label for="colorRange">颜色数量上限</label>
-        <span class="badge pink" id="colorVal">18</span>
+        <label for="colorNum">颜色数量上限</label>
+        <input type="number" id="colorNum" class="numin pink" min="2" max="64" step="1" value="18"
+               inputmode="numeric" pattern="[0-9]*" />
       </div>
       <input type="range" id="colorRange" min="2" max="64" step="1" value="18" />
       <div class="range-scale"><span data-at="2">2</span><span data-at="33">33</span><span data-at="64">64</span></div>

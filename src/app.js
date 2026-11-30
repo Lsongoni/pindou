@@ -27,13 +27,13 @@ const els = {
 
   paletteSel: $('paletteSel'),
   widthRange: $('widthRange'),
-  widthVal: $('widthVal'),
+  widthNum: $('widthNum'),
   lockAspect: $('lockAspect'),
   heightBlock: $('heightBlock'),
   heightRange: $('heightRange'),
-  heightVal: $('heightVal'),
+  heightNum: $('heightNum'),
   colorRange: $('colorRange'),
-  colorVal: $('colorVal'),
+  colorNum: $('colorNum'),
   colorHint: $('colorHint'),
   widthPresets: $('widthPresets'),
   widthWarn: $('widthWarn'),
@@ -259,7 +259,7 @@ function syncHeightFromAspect() {
   const cols = Number(els.widthRange.value);
   const rows = clamp(Math.round(cols / state.aspect), 8, 120);
   els.heightRange.value = String(rows);
-  els.heightVal.textContent = String(rows);
+  els.heightNum.value = String(rows);
 }
 
 function currentSize() {
@@ -280,22 +280,11 @@ function currentSize() {
  */
 /* ─────────── 刻度 ─────────── */
 /**
- * 刻度用纯 CSS 的 flex + space-between 对齐，不需要 JS 参与。
- * 关键是要放「真正的中点值」：宽度 8–120 的中点是 64，颜色 2–64 的中点是 33。
- * 之前中间放的是 32（横向三等分），和滑块的线性映射对不上，看着就像没对齐。
- * 端点处 13px 的内缩由 CSS 的 padding 补上，和 thumb 半径一致。
+ * 刻度完全由 CSS 决定，不需要 JS 布局：
+ * 中间刻度绝对定位在 50% 并 translateX(-50%)，首尾贴边。
+ * 关键是放「真正的中点值」——宽度 8–120 的中点是 64，颜色 2–64 的中点是 33。
+ * 之前中间放 32（横向三等分）和滑块的线性映射对不上，看着就像没对齐。
  */
-function layoutAllScales() {
-  // 保留为统一入口：若将来刻度需要按不同滑块动态生成，在这里处理。
-  // 当前刻度是静态 HTML，位置完全由 .range-scale 的 CSS 决定。
-}
-
-// 折叠面板展开后内部尺寸变化，重排一次以防万一
-document.addEventListener('toggle', (e) => {
-  if (e.target instanceof HTMLDetailsElement) {
-    requestAnimationFrame(layoutAllScales);
-  }
-}, true);
 
 /* ─────────── 底板规格提醒 ─────────── */
 // 常见拼豆底板：小板 52 格、大板 104 格
@@ -536,7 +525,7 @@ els.clearBtn.addEventListener('click', () => clearImage());
 /* ─────────── 事件：设置 ─────────── */
 els.widthRange.addEventListener('input', () => {
   dragging = true;
-  els.widthVal.textContent = els.widthRange.value;
+  els.widthNum.value = els.widthRange.value;
   if (els.lockAspect.checked) syncHeightFromAspect();
   checkBoardWarn();
   scheduleRegenerate();
@@ -544,7 +533,7 @@ els.widthRange.addEventListener('input', () => {
 
 els.heightRange.addEventListener('input', () => {
   dragging = true;
-  els.heightVal.textContent = els.heightRange.value;
+  els.heightNum.value = els.heightRange.value;
   checkBoardWarn();
   scheduleRegenerate();
 });
@@ -564,13 +553,94 @@ els.heightRange.addEventListener('input', () => {
 els.lockAspect.addEventListener('change', () => {
   els.heightBlock.hidden = els.lockAspect.checked;
   if (els.lockAspect.checked) syncHeightFromAspect();
-  // 高度滑块刚显示出来时宽度才有值，这时补算刻度
-  if (!els.heightBlock.hidden) requestAnimationFrame(() => layoutScale(els.heightRange));
   checkBoardWarn();
   scheduleRegenerate();
 });
 
 els.paletteSel.addEventListener('change', () => scheduleRegenerate());
+
+/* ─────────── 数字输入框 ↔ 滑块 双向绑定 ─────────── */
+/**
+ * 把滑块和一个数字输入框绑在一起。
+ *
+ * 滑块拖动时即时写回输入框；输入框键入时按范围修正后再写回滑块。
+ * 输入过程中（还没按回车/失焦）只要数值合法就实时出图，
+ * 这样既能精确输入数字，也保留了拖动的手感。
+ */
+function bindNumber(rangeEl, numEl, { onChange, min, max }) {
+  const lo = min ?? Number(rangeEl.min);
+  const hi = max ?? Number(rangeEl.max);
+
+  const clampV = (v) => {
+    const n = Math.round(Number(v));
+    if (!Number.isFinite(n)) return null;
+    return Math.max(lo, Math.min(hi, n));
+  };
+
+  // 输入框 → 滑块
+  numEl.addEventListener('input', () => {
+    const raw = numEl.value.trim();
+
+    // 空着或不是数字：不打断用户输入，只在视觉上标红
+    if (raw === '' || !/^\d+$/.test(raw)) {
+      numEl.classList.toggle('invalid', raw !== '');
+      return;
+    }
+
+    const n = Number(raw);
+    const outOfRange = n < lo || n > hi;
+    numEl.classList.toggle('invalid', outOfRange);
+
+    // 超范围时不强行改写用户正在输入的内容，等失焦/回车再修正
+    if (outOfRange) return;
+
+    rangeEl.value = String(n);
+    onChange(n);
+  });
+
+  // 失焦或回车时把非法值修正回合法范围
+  const commit = () => {
+    const n = clampV(numEl.value);
+    const final = n === null ? Number(rangeEl.value) : n;
+    numEl.value = String(final);
+    numEl.classList.remove('invalid');
+    rangeEl.value = String(final);
+    onChange(final, true);
+  };
+  numEl.addEventListener('blur', commit);
+  numEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      numEl.blur();
+    }
+  });
+
+  return { clampV };
+}
+
+// 宽度
+bindNumber(els.widthRange, els.widthNum, {
+  onChange: (n, commit) => {
+    if (els.lockAspect.checked) syncHeightFromAspect();
+    checkBoardWarn();
+    scheduleRegenerate(!!commit);
+  },
+});
+
+// 高度
+bindNumber(els.heightRange, els.heightNum, {
+  onChange: (n, commit) => {
+    checkBoardWarn();
+    scheduleRegenerate(!!commit);
+  },
+});
+
+// 颜色上限
+bindNumber(els.colorRange, els.colorNum, {
+  onChange: (n, commit) => {
+    scheduleRegenerate(!!commit);
+  },
+});
 
 // 底板快捷按钮
 els.widthPresets.addEventListener('click', (e) => {
@@ -578,7 +648,7 @@ els.widthPresets.addEventListener('click', (e) => {
   if (!btn) return;
   const v = Number(btn.dataset.cols);
   els.widthRange.value = String(v);
-  els.widthVal.textContent = String(v);
+  els.widthNum.value = String(v);
   if (els.lockAspect.checked) syncHeightFromAspect();
   checkBoardWarn();
   scheduleRegenerate(true);
@@ -594,7 +664,7 @@ els.sortSeg.addEventListener('click', (e) => {
 });
 
 els.colorRange.addEventListener('input', () => {
-  els.colorVal.textContent = els.colorRange.value;
+  els.colorNum.value = els.colorRange.value;
   scheduleRegenerate();
 });
 
@@ -727,19 +797,14 @@ els.helpOverlay.addEventListener('click', (e) => {
 /* ─────────── 初始化 ─────────── */
 function init() {
   els.heightBlock.hidden = true;
-  els.widthVal.textContent = els.widthRange.value;
-  els.heightVal.textContent = els.heightRange.value;
-  els.colorVal.textContent = els.colorRange.value;
+  els.widthNum.value = els.widthRange.value;
+  els.heightNum.value = els.heightRange.value;
+  els.colorNum.value = els.colorRange.value;
   state.zoom = Number(els.zoomRange.value);
   // 预热 221 色板，避免首次点击卡顿
   getPalette('mard221');
 
-  // 刻度要等布局稳定后才能算位置
-  layoutAllScales();
   checkBoardWarn();
-  requestAnimationFrame(() => layoutAllScales());
-  window.addEventListener('resize', layoutAllScales);
-  window.addEventListener('orientationchange', () => setTimeout(layoutAllScales, 250));
 }
 
 init();
