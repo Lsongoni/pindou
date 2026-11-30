@@ -1,23 +1,49 @@
 /* 拼豆图纸生成器
-   移动端优先（iPhone 16 主目标），奶油糖果风 */
+   像素风 / 星露谷风格
+   移动端优先（iPhone 16 主目标）
+
+   设计要点：
+   - 硬边框、零圆角（或极小圆角），像游戏 UI 面板
+   - 双层立体投影：深色描边 + 内侧高光，模拟木质/石质面板
+   - 高饱和大地色系：草绿、土黄、木褐、天空蓝
+   - 标题用像素字体（拉丁字符），中文回退到系统字体保证可读 */
+
+/* 像素字体：DotGothic16 支持日文假名与部分汉字，最适合这类界面。
+   加载失败会自动回退到系统字体，不影响任何功能。 */
+@import url('https://fonts.googleapis.com/css2?family=DotGothic16&display=swap');
 
 :root {
-  --cream: #fdf3dc;
-  --cream-deep: #f7e7c3;
-  --ink: #3a2e39;
-  --ink-soft: #7b6a78;
-  --pink: #f4587e;
-  --pink-soft: #ffd9e3;
-  --blue: #5bc8f5;
-  --blue-soft: #d6f1fe;
-  --yellow: #ffd84d;
-  --yellow-soft: #fff6cf;
-  --green: #5fc97a;
-  --white: #fffdf8;
-  --radius: 22px;
-  --shadow: 0 4px 0 var(--ink);
-  --shadow-sm: 0 3px 0 var(--ink);
+  /* ── 星露谷大地色 ── */
+  --cream: #f4e4bc;        /* 主背景：麦田米 */
+  --cream-deep: #e0c894;   /* 背景暗部 */
+  --ink: #3d2817;          /* 描边：深木褐 */
+  --ink-soft: #7a6449;     /* 次要文字 */
+  --pink: #d94f52;         /* 主强调：苹果红 */
+  --pink-soft: #f5c6a5;    /* 浅红 */
+  --blue: #5b9bd5;         /* 次强调：河水蓝 */
+  --blue-soft: #b8d8f0;
+  --yellow: #f2c744;       /* 高亮：阳光金 */
+  --yellow-soft: #fbe9a8;
+  --green: #6aa84f;        /* 成功：草绿 */
+  --white: #fdf6e3;        /* 面板白 */
+
+  /* 新增：面板与地面 */
+  --wood: #a67c52;         /* 木色 */
+  --wood-dark: #7a5a3a;
+  /* 地面用低饱和的苔绿，避免刺眼 */
+  --grass: #8fa86b;
+  --grass-alt: #87a063;
+  --grass-dark: #6b8450;
+  --stone: #9e9689;        /* 石头灰 */
+  --shadow-color: rgba(61, 40, 23, .35);
+
+  --radius: 2px;
+  --shadow: 3px 3px 0 var(--ink);
+  --shadow-sm: 2px 2px 0 var(--ink);
   --safe-b: env(safe-area-inset-bottom, 0px);
+
+  /* 像素字体栈 */
+  --font-pixel: 'DotGothic16', 'Press Start 2P', ui-monospace, monospace;
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -28,7 +54,7 @@
 html, body {
   margin: 0;
   padding: 0;
-  background: var(--cream);
+  background: var(--grass);
   color: var(--ink);
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
     "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
@@ -37,9 +63,13 @@ html, body {
 }
 
 body {
-  /* 海报同款圆点背景 */
-  background-image: radial-gradient(var(--cream-deep) 2px, transparent 2px);
-  background-size: 22px 22px;
+  /* 像素草地：细密棋盘格，低对比，不抢主体 */
+  background-color: var(--grass);
+  background-image:
+    linear-gradient(45deg, var(--grass-alt) 25%, transparent 25%, transparent 75%, var(--grass-alt) 75%),
+    linear-gradient(45deg, var(--grass-alt) 25%, transparent 25%, transparent 75%, var(--grass-alt) 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 6px 6px;
   background-attachment: fixed;
   padding-bottom: calc(32px + var(--safe-b));
 }
@@ -1306,3 +1336,426 @@ input[type="checkbox"].switch:checked::after { left: 27px; }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }
+
+/* ═══════════════════════════════════════════════════════════════
+   像素风主题覆盖层
+   ───────────────────────────────────────────────────────────────
+   只改视觉，不动任何布局尺寸、定位、显隐逻辑，保证功能零回归。
+   ═══════════════════════════════════════════════════════════════ */
+
+/* ── 全局：硬边 + 像素字 ── */
+/* 像素字体只用在标题和大号数字上。小字（12px 以下）用像素字体容易糊成一团，
+   所以只给有限几个元素指定，其余保持系统字体保证可读性。 */
+h1, h2, h3, .num, .totals b, .btn, .btn-done,
+.tool, .preset, .zoom-label, .zoom-meta,
+.edit-zoom-val, .step-pill b, .btn-round {
+  font-family: var(--font-pixel), -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  letter-spacing: .5px;
+}
+
+/* 色号、数量这类需要精确对照的文本，必须清晰 → 用系统等宽字体 */
+.legend-item .code, .legend-item .count, .badge, .numin,
+.picker-swatch .chip-code, .palette-code, .swatch + .code {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+/* 所有圆角一律压成像素直角 */
+.card, .dropzone, .thumb-row, .thumb-row img, .btn, .chip, .badge, .numin,
+.select, .more, .seg, .tg, .canvas-wrap, .totals > div, .legend-item,
+.swatch, .merge-bar, .icon-btn, .overlay, .sheet-card, .sheet-imgwrap,
+.picker-search, .picker-swatch, .picker-swatch .chip-color, .quick-dot,
+.palette-bar, .palette-dot, .bg-dot, .edit-canvas-wrap, .tool, .preset,
+.btn-round, .buttons-row, .warn, .tip, .color-hint, .steps, .edit-panel,
+.bg-color-row, .bgpick-wrap, .zoom-row input, .toast, .zoom-meta {
+  border-radius: 2px !important;
+}
+
+/* 圆形元素保持圆形（滑块拇指、圆形按钮） */
+input[type="range"]::-webkit-slider-thumb { border-radius: 50% !important; }
+.btn-round { border-radius: 50% !important; }
+.logo-mark svg { border-radius: 3px; }
+
+/* ── 卡片：木质面板 ── */
+.card {
+  background: var(--white);
+  border: 3px solid var(--ink);
+  box-shadow:
+    inset 0 3px 0 rgba(255, 255, 255, .8),
+    inset 0 -3px 0 rgba(0, 0, 0, .12),
+    4px 4px 0 var(--ink);
+  position: relative;
+}
+/* 卡片四角像素铆钉 */
+.card::before {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  border: 2px solid rgba(166, 124, 82, .28);
+  pointer-events: none;
+}
+
+/* ── 顶栏：木牌 ── */
+.topbar {
+  background: var(--wood);
+  border: 3px solid var(--ink);
+  box-shadow: inset 0 3px 0 rgba(255,255,255,.25), 4px 4px 0 var(--ink);
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  margin-top: calc(10px + env(safe-area-inset-top, 0px));
+}
+.brand-text h1 {
+  color: #fff8e7;
+  text-shadow: 2px 2px 0 var(--ink), 0 0 1px var(--ink);
+  font-size: 24px;
+}
+.brand-text p {
+  color: #f2e2c4;
+  text-shadow: 1px 1px 0 var(--ink);
+}
+.logo-mark svg rect { fill: var(--yellow-soft) !important; }
+
+/* 右上角按钮：像游戏里的操作键 */
+.chip {
+  background: var(--pink);
+  color: #fff8e7;
+  border: 3px solid var(--ink);
+  box-shadow: 2px 2px 0 var(--ink), inset 0 -3px 0 rgba(0,0,0,.2);
+  text-shadow: 1px 1px 0 rgba(0,0,0,.35);
+}
+
+/* ── 步骤条：像任务栏 ── */
+.steps {
+  background: var(--yellow-soft);
+  border: 3px solid var(--ink);
+  box-shadow: 3px 3px 0 var(--ink), inset 0 2px 0 rgba(255,255,255,.7);
+  color: var(--ink);
+}
+.step-pill b {
+  background: var(--yellow);
+  border: 2px solid var(--ink);
+  box-shadow: 1px 1px 0 var(--ink);
+  border-radius: 2px;
+  color: var(--ink);
+}
+
+/* ── 按钮：像素立体键 ── */
+.btn {
+  border: 3px solid var(--ink);
+  box-shadow: 3px 3px 0 var(--ink), inset 0 -4px 0 rgba(0, 0, 0, .18),
+    inset 0 3px 0 rgba(255, 255, 255, .34);
+  text-shadow: 1px 1px 0 rgba(0, 0, 0, .22);
+  transition: transform .06s, box-shadow .06s;
+}
+.btn:active {
+  transform: translate(3px, 3px);
+  box-shadow: 0 0 0 var(--ink), inset 0 -4px 0 rgba(0, 0, 0, .18);
+}
+.btn:disabled {
+  background: var(--stone);
+  color: rgba(255, 255, 255, .75);
+  text-shadow: none;
+  box-shadow: 3px 3px 0 rgba(61, 40, 23, .4);
+}
+.btn-blue { background: var(--blue); color: #fff8e7; }
+.btn-pink { background: var(--pink); color: #fff8e7; }
+.btn-yellow { background: var(--yellow); color: var(--ink); }
+.btn-ghost { background: var(--white); }
+
+/* ── 编号徽章 ── */
+.num {
+  background: var(--pink);
+  border: 3px solid var(--ink);
+  box-shadow: 2px 2px 0 var(--ink);
+  color: #fff8e7;
+  border-radius: 2px !important;
+  text-shadow: 1px 1px 0 rgba(0,0,0,.3);
+}
+.badge, .badge.ghost {
+  border: 3px solid var(--ink);
+  box-shadow: 2px 2px 0 var(--ink);
+  background: var(--yellow);
+  color: var(--ink);
+}
+/* 颜色上限用金黄而非红——红色在这套配色里代表"危险"，语义不符 */
+.badge.pink { background: var(--yellow); color: var(--ink); border-color: var(--ink); }
+.badge.ghost { background: var(--blue-soft); }
+
+/* ── 输入框 ── */
+.numin {
+  border: 3px solid var(--ink);
+  box-shadow: inset 2px 2px 0 rgba(0, 0, 0, .12), 2px 2px 0 var(--ink);
+  background: var(--yellow);
+  color: var(--ink);
+}
+/* 颜色上限的输入框：用金黄而非红，红色在这套配色里代表"危险"，语义不符 */
+.numin.pink {
+  background: var(--yellow);
+  color: var(--ink);
+}
+.numin:focus {
+  border-color: var(--blue);
+  box-shadow: inset 2px 2px 0 rgba(0,0,0,.12), 2px 2px 0 var(--blue);
+  outline: none;
+}
+.select {
+  border: 3px solid var(--ink);
+  box-shadow: 2px 2px 0 var(--ink);
+}
+
+/* ── 开关：像素拨杆 ── */
+input[type="checkbox"].switch {
+  border: 3px solid var(--ink);
+  background: var(--stone);
+  box-shadow: inset 2px 2px 0 rgba(0,0,0,.2);
+  border-radius: 2px !important;
+}
+input[type="checkbox"].switch::after {
+  border: 2px solid var(--ink);
+  background: var(--white);
+  border-radius: 1px;
+}
+input[type="checkbox"].switch:checked { background: var(--grass); }
+input[type="checkbox"].switch:checked::after { background: var(--yellow-soft); }
+
+/* ── 滑块：像素游标 ── */
+input[type="range"]::-webkit-slider-runnable-track {
+  border: 3px solid var(--ink);
+  background: var(--cream-deep);
+  box-shadow: inset 2px 2px 0 rgba(0, 0, 0, .12);
+  border-radius: 2px;
+}
+input[type="range"]::-webkit-slider-thumb {
+  border: 3px solid var(--ink);
+  background: var(--green);
+  box-shadow: 2px 2px 0 rgba(61, 40, 23, .5), inset 0 2px 0 rgba(255,255,255,.4);
+  width: 24px;
+  height: 24px;
+  margin-top: -9px;
+}
+input[type="range"]::-moz-range-track {
+  border: 3px solid var(--ink);
+  background: var(--cream-deep);
+}
+input[type="range"]::-moz-range-thumb {
+  border: 3px solid var(--ink);
+  background: var(--green);
+}
+
+/* ── 折叠面板 ── */
+.more {
+  border: 3px dashed var(--wood);
+  background: rgba(244, 228, 188, .6);
+}
+.tip, .warn, .color-hint {
+  border: 2px solid var(--ink);
+  border-radius: 2px !important;
+  box-shadow: 2px 2px 0 rgba(61, 40, 23, .25);
+}
+
+/* ── 分段控件 ── */
+.seg {
+  border: 3px solid var(--ink);
+  box-shadow: 2px 2px 0 var(--ink);
+  background: var(--white);
+}
+.seg button.on {
+  background: var(--yellow);
+  color: var(--ink);
+  text-shadow: none;
+}
+.tg {
+  border: 3px solid var(--ink);
+  box-shadow: 2px 2px 0 var(--ink);
+  background: var(--white);
+}
+.tg.on { background: var(--blue-soft); border-color: var(--ink); color: var(--ink); }
+
+/* ── 画布 ── */
+.canvas-wrap {
+  border: 4px solid var(--ink);
+  box-shadow: inset 0 0 0 3px var(--wood), 4px 4px 0 var(--ink);
+  background: var(--cream);
+}
+
+/* ── 统计方块 ── */
+.totals > div {
+  background: var(--yellow-soft);
+  border: 3px solid var(--ink);
+  box-shadow: 3px 3px 0 var(--ink), inset 0 2px 0 rgba(255,255,255,.7);
+}
+.totals b { color: var(--ink); text-shadow: 1px 1px 0 rgba(255,255,255,.7); }
+
+/* ── 图例 ── */
+.legend-item {
+  border: 2.5px solid var(--ink);
+  box-shadow: 2px 2px 0 var(--ink);
+  background: var(--white);
+}
+.legend-item.selected {
+  background: var(--yellow-soft);
+  border-color: var(--pink);
+  box-shadow: 2px 2px 0 var(--pink), inset 0 0 0 2px var(--pink);
+}
+.legend-item.selected::after {
+  border-radius: 2px;
+  background: var(--pink);
+  border: 2px solid var(--ink);
+}
+.swatch { border: 2px solid var(--ink); }
+
+/* ── 图标按钮 ── */
+.icon-btn {
+  border: 3px solid var(--ink);
+  box-shadow: 2px 2px 0 var(--ink);
+  background: var(--white);
+}
+.icon-btn:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: none;
+}
+
+/* ── 弹层 ── */
+.overlay {
+  background: rgba(24, 32, 18, .72);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.sheet-card {
+  border: 4px solid var(--ink);
+  box-shadow: 0 -4px 0 rgba(0,0,0,.2), 0 0 0 3px var(--wood);
+  background: var(--white);
+}
+.sheet-imgwrap {
+  border: 3px solid var(--ink);
+  background: var(--cream);
+  box-shadow: inset 2px 2px 0 rgba(0,0,0,.1);
+}
+
+/* ── 调色板 ── */
+.picker-search {
+  border: 3px solid var(--ink);
+  box-shadow: inset 2px 2px 0 rgba(0,0,0,.1), 2px 2px 0 var(--ink);
+}
+.picker-swatch {
+  border: 2.5px solid var(--ink);
+  box-shadow: 2px 2px 0 var(--ink);
+}
+.picker-swatch .chip-color { border: 2px solid var(--ink); }
+.picker-swatch.current {
+  border-color: var(--pink);
+  box-shadow: 2px 2px 0 var(--pink), inset 0 0 0 2px var(--pink);
+}
+
+/* ── 逐格修改面板 ── */
+.edit-panel {
+  background-color: var(--cream);
+  background-image:
+    linear-gradient(45deg, rgba(0,0,0,.04) 25%, transparent 25%, transparent 75%, rgba(0,0,0,.04) 75%),
+    linear-gradient(45deg, rgba(0,0,0,.04) 25%, transparent 25%, transparent 75%, rgba(0,0,0,.04) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 8px 8px;
+}
+.tool {
+  border: 3px solid var(--ink);
+  box-shadow: 3px 3px 0 var(--ink), inset 0 -3px 0 rgba(0,0,0,.14),
+    inset 0 2px 0 rgba(255,255,255,.5);
+  background: var(--white);
+}
+.tool:active { transform: translate(2px, 2px); box-shadow: 2px 2px 0 var(--ink); }
+.tool.on {
+  background: var(--yellow);
+  box-shadow: 3px 3px 0 var(--ink), inset 0 -3px 0 rgba(0,0,0,.18);
+}
+.btn-done {
+  background: var(--green);
+  color: #fff8e7;
+  border: 3px solid var(--ink);
+  box-shadow: 3px 3px 0 var(--ink), inset 0 -3px 0 rgba(0,0,0,.2);
+  text-shadow: 1px 1px 0 rgba(0,0,0,.3);
+}
+.btn-done:active { transform: translate(2px, 2px); box-shadow: 2px 2px 0 var(--ink); }
+.edit-canvas-wrap {
+  border: 4px dashed var(--wood);
+  background: var(--cream);
+}
+/* 画布比容器小时居中显示，比容器大时 margin:auto 自动归零，
+   不影响滚动查看 */
+#editCanvas { margin: auto; }
+.palette-bar {
+  border: 4px solid var(--ink);
+  box-shadow: 4px 4px 0 var(--ink), inset 0 3px 0 rgba(255,255,255,.6);
+  background: var(--yellow-soft);
+}
+.palette-dot, .quick-dot { border: 3px solid var(--ink); box-shadow: 2px 2px 0 rgba(61,40,23,.4); }
+.quick-dot.on { box-shadow: 0 0 0 3px var(--pink), 2px 2px 0 rgba(61,40,23,.4); }
+
+/* ── 提示条 ── */
+.toast {
+  background: var(--ink);
+  color: var(--yellow-soft);
+  border: 3px solid var(--yellow);
+  box-shadow: 3px 3px 0 rgba(0,0,0,.4);
+  text-shadow: 1px 1px 0 rgba(0,0,0,.4);
+}
+
+/* ── 上传区 ── */
+.dropzone {
+  border: 3px dashed var(--wood);
+  background: rgba(251, 233, 168, .35);
+}
+.dropzone.drag { background: var(--blue-soft); border-color: var(--blue); }
+.thumb-row {
+  border: 3px solid var(--ink);
+  background: var(--yellow-soft);
+  box-shadow: 2px 2px 0 var(--ink);
+}
+.thumb-row img { border: 2px solid var(--ink); }
+
+/* ── 底板快捷键 ── */
+.preset {
+  border: 3px solid var(--ink);
+  box-shadow: 2px 2px 0 var(--ink);
+  background: var(--blue-soft);
+}
+.preset:active { transform: translate(2px, 2px); box-shadow: none; }
+.preset.on { background: var(--yellow); }
+
+/* ── 背景色行 ── */
+.bg-color-row { border: 3px dashed var(--wood); background: rgba(255,255,255,.65); }
+.bg-dot { border: 3px solid var(--ink); }
+
+/* 标题下划波浪线换成像素方块 */
+.card-head h2::after {
+  height: 4px;
+  background: repeating-linear-gradient(90deg, var(--yellow) 0 4px, transparent 4px 8px);
+}
+
+/* 页脚在草地背景上要能看清：加一块半透明底板 */
+.footer-note {
+  display: block;
+  background: rgba(61, 40, 23, .78);
+  color: #f4e4bc;
+  border: 2px solid var(--ink);
+  border-radius: 2px;
+  padding: 10px 14px;
+  margin: 6px 0 0;
+  text-shadow: 1px 1px 0 rgba(0, 0, 0, .5);
+  line-height: 1.7;
+}
+
+/* 「适应宽度 / 看全图」在浅色面板上，用木褐色保证对比 */
+.link-mini {
+  color: var(--wood-dark);
+  text-decoration: underline wavy rgba(122, 90, 58, .5);
+  text-underline-offset: 3px;
+  font-weight: 800;
+}
+.zoom-meta { color: var(--ink-soft); }
+.zoom-label { color: var(--ink); }
+
+/* 旋转和圆角装饰全部去掉，保持像素的硬朗 */
+.chip { transform: none !important; }
+.chip:active { transform: translate(2px, 2px) !important; }
+

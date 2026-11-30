@@ -829,9 +829,13 @@ function enterEditMode() {
   buildQuickPalette();
   updatePaletteCurrent();
 
+  // 等两帧：第一帧让弹层完成布局，第二帧容器才有真实高度，
+  // 这样「适应」才能把整张图完整放进可视区。
   requestAnimationFrame(() => {
-    fitEditCanvas();
-    drawEditCanvas();
+    requestAnimationFrame(() => {
+      fitEditCanvas();
+      drawEditCanvas();
+    });
   });
 }
 
@@ -874,8 +878,19 @@ function fitEditCanvas() {
   if (!state.pattern) return;
   if (!edit.canvasW) prepareEditCanvas();
 
-  const avail = els.editCanvasWrap.clientWidth - 28;
-  const full = Math.min(avail / edit.canvasW, (els.editCanvasWrap.clientHeight - 28) / edit.canvasH);
+  // 容器刚显示出来时 clientHeight 可能还是 0，此时算出来的缩放会偏大，
+  // 表现为画布撑满宽度但底部留白。用有效值判断，必要时退化为只按宽度适配。
+  const wrapW = els.editCanvasWrap.clientWidth;
+  const wrapH = els.editCanvasWrap.clientHeight;
+  if (wrapW <= 0) return;
+
+  const availW = wrapW - 28;
+  const availH = wrapH > 0 ? wrapH - 28 : Infinity;
+
+  const byW = availW / edit.canvasW;
+  const byH = availH / edit.canvasH;
+  const full = Math.min(byW, byH);
+
   edit.zoom = Math.max(0.15, Math.min(full, 4));
   applyEditZoom();
 }
