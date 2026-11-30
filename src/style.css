@@ -469,6 +469,139 @@ input[type="range"]::-moz-range-thumb {
   color: #b91c1c;
 }
 
+/* ───────── 选色与合并 ───────── */
+.legend-tip {
+  margin: -4px 0 10px;
+  font-size: 12px;
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
+.legend-item {
+  cursor: pointer;
+  position: relative;
+  transition: transform .08s, background .12s, border-color .12s;
+}
+.legend-item:active { transform: scale(.97); }
+
+/* 选中态：加粗描边 + 勾选角标 */
+.legend-item.selected {
+  border-color: var(--pink);
+  background: var(--pink-soft);
+  box-shadow: 0 0 0 2px var(--pink) inset;
+}
+.legend-item.selected::after {
+  content: "✓";
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--pink);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 900;
+  border: 2px solid var(--white);
+}
+
+.merge-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 2.5px solid var(--pink);
+  border-radius: 16px;
+  background: var(--pink-soft);
+  flex-wrap: wrap;
+}
+.merge-info {
+  font-size: 13px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.merge-info b { font-size: 16px; color: var(--pink); }
+.merge-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 8px;
+}
+
+/* ───────── 调色板 ───────── */
+.picker-card { max-height: 86dvh; }
+.picker-hint {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+.picker-search {
+  width: 100%;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+  border: 2.5px solid var(--ink);
+  border-radius: 999px;
+  background: var(--white);
+  -webkit-appearance: none;
+  appearance: none;
+}
+.picker-search:focus { outline: none; border-color: var(--blue); }
+
+.picker-grid {
+  flex: 1;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(62px, 1fr));
+  gap: 8px;
+  padding: 4px 2px 12px;
+  min-height: 120px;
+}
+.picker-swatch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 2px;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  background: var(--white);
+  font-family: inherit;
+  cursor: pointer;
+}
+.picker-swatch:active { transform: scale(.95); }
+.picker-swatch .chip-color {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 2px solid rgba(0, 0, 0, .4);
+}
+.picker-swatch .chip-code {
+  font-size: 11px;
+  font-weight: 900;
+  color: var(--ink);
+}
+.picker-swatch.current {
+  background: var(--yellow-soft);
+  border-color: var(--pink);
+}
+.picker-empty {
+  grid-column: 1 / -1;
+  text-align: center;
+  color: var(--ink-soft);
+  font-size: 13px;
+  padding: 24px 0;
+}
+
 /* 小号分段控件 */
 .seg-sm { margin-bottom: 10px; }
 .seg-sm button { padding: 6px 14px; font-size: 12px; }

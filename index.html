@@ -216,8 +216,21 @@
         <button type="button" data-sort="count" class="on">数量多→少</button>
         <button type="button" data-sort="code">色号排序</button>
       </div>
+      <p class="legend-tip">点色号可以选中，再点「合并」或「换成」。</p>
       <div class="legend" id="legend">
         <p class="legend-empty">还没有图纸</p>
+      </div>
+
+      <!-- 选色后的操作条 -->
+      <div class="merge-bar" id="mergeBar" hidden>
+        <div class="merge-info">
+          已选 <b id="mergeCount">0</b> 色
+          <button type="button" class="link-mini" id="mergeClear">清空</button>
+        </div>
+        <div class="merge-actions">
+          <button class="btn btn-yellow small" id="mergeBtn" type="button" disabled>合并</button>
+          <button class="btn btn-blue small" id="recolorBtn" type="button" disabled>换成…</button>
+        </div>
       </div>
 
       <div class="actions">
@@ -245,6 +258,22 @@
     <div class="sheet-actions">
       <a class="btn btn-pink" id="sheetDownload" download="pindou-pattern.png">下载 PNG</a>
       <button class="btn btn-ghost" id="sheetClose2" type="button">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 换色用的调色板 -->
+<div class="overlay" id="pickerOverlay" hidden>
+  <div class="sheet-card picker-card">
+    <div class="sheet-head">
+      <h3 id="pickerTitle">换成哪个颜色？</h3>
+      <button class="btn-round ghost" id="pickerClose" type="button" aria-label="关闭">✕</button>
+    </div>
+    <p class="picker-hint" id="pickerHint">选一个颜色，所有选中的格子都会换成它。</p>
+    <input type="search" id="pickerSearch" class="picker-search" placeholder="搜索色号，如 A18" autocomplete="off" />
+    <div class="picker-grid" id="pickerGrid"></div>
+    <div class="sheet-actions">
+      <button class="btn btn-ghost" id="pickerCancel" type="button">取消</button>
     </div>
   </div>
 </div>

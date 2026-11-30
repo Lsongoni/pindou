@@ -67,6 +67,18 @@ const els = {
   gridSize: $('gridSize'),
   legend: $('legend'),
   legendSub: $('legendSub'),
+  mergeBar: $('mergeBar'),
+  mergeCount: $('mergeCount'),
+  mergeClear: $('mergeClear'),
+  mergeBtn: $('mergeBtn'),
+  recolorBtn: $('recolorBtn'),
+  pickerOverlay: $('pickerOverlay'),
+  pickerTitle: $('pickerTitle'),
+  pickerHint: $('pickerHint'),
+  pickerSearch: $('pickerSearch'),
+  pickerGrid: $('pickerGrid'),
+  pickerClose: $('pickerClose'),
+  pickerCancel: $('pickerCancel'),
 
   savePng: $('savePng'),
 
@@ -99,6 +111,8 @@ const state = {
   renderedCell: 0,
   aspect: 0,
   legendSort: 'count',
+  selected: new Set(),
+  history: null,
   busy: false,
 };
 
@@ -191,6 +205,8 @@ function clearImage() {
   state.img = null;
   state.imageData = null;
   state.pattern = null;
+  state.selected.clear();
+  state.history = null;
   els.fileInput.value = '';
   els.thumbRow.hidden = true;
   els.stageEmpty.hidden = false;
@@ -200,6 +216,7 @@ function clearImage() {
   els.gridSize.textContent = '—';
   els.legend.innerHTML = '<p class="legend-empty">还没有图纸</p>';
   els.legendSub.textContent = '';
+  els.mergeBar.hidden = true;
   const ctx = els.stage.getContext('2d');
   ctx.clearRect(0, 0, els.stage.width, els.stage.height);
 }
@@ -535,10 +552,18 @@ function renderLegend(pattern) {
 
   const list = sortedColors(pattern);
 
+  // 清掉已经不存在的选中项（合并后原色号可能消失）
+  const alive = new Set(used.map((c) => c.index));
+  for (const idx of [...state.selected]) {
+    if (!alive.has(idx)) state.selected.delete(idx);
+  }
+
   const frag = document.createDocumentFragment();
   for (const c of list) {
     const div = document.createElement('div');
     div.className = 'legend-item';
+    div.dataset.index = String(c.index);
+    if (state.selected.has(c.index)) div.classList.add('selected');
 
     const sw = document.createElement('span');
     sw.className = 'swatch';
@@ -556,6 +581,103 @@ function renderLegend(pattern) {
     frag.appendChild(div);
   }
   els.legend.replaceChildren(frag);
+  syncMergeBar();
+}
+
+/* ─────────── 选色 / 合并 / 换色 ─────────── */
+
+function syncMergeBar() {
+  const n = state.selected.size;
+  els.mergeBar.hidden = n === 0;
+  els.mergeCount.textContent = String(n);
+  // 合并至少要 2 色；换色 1 色即可
+  els.mergeBtn.disabled = n < 2;
+  els.recolorBtn.disabled = n < 1;
+
+  const merged = state.selected.size;
+  els.mergeBtn.textContent = merged >= 2 ? `合并成 1 色` : '合并';
+}
+
+/** 切换某个色号的选中状态 */
+function toggleSelect(idx) {
+  if (state.selected.has(idx)) state.selected.delete(idx);
+  else state.selected.add(idx);
+
+  const el = els.legend.querySelector(`.legend-item[data-index="${idx}"]`);
+  if (el) el.classList.toggle('selected', state.selected.has(idx));
+  syncMergeBar();
+}
+
+function clearSelection() {
+  state.selected.clear();
+  els.legend.querySelectorAll('.legend-item.selected').forEach((el) => el.classList.remove('selected'));
+  syncMergeBar();
+}
+
+/**
+ * 把选中的颜色合并成一个。
+ * 目标色默认取「选中里用量最多的那个」，符合直觉：
+ * 把零散的小颜色并进主色，而不是反过来。
+ */
+function mergeSelected() {
+  if (!state.pattern || state.selected.size < 2) return;
+
+  const used = state.pattern.usedColors;
+  const picked = used.filter((c) => state.selected.has(c.index));
+  if (picked.length < 2) return;
+
+  const target = picked.reduce((a, b) => (b.count > a.count ? b : a));
+
+  remapIndexes(
+    picked.map((c) => c.index),
+    target.index,
+    `已合并 ${picked.length} 色 → ${target.code}`
+  );
+}
+
+/**
+ * 把选中的颜色全部换成指定色号。
+ */
+function recolorSelected(newIndex) {
+  if (!state.pattern || !state.selected.size) return;
+  const from = [...state.selected];
+  const pal = state.palette[newIndex];
+  remapIndexes(from, newIndex, `已换成 ${pal.code}`);
+}
+
+/**
+ * 把网格里所有 from 索引改成 to 索引，然后刷新全部视图。
+ */
+function remapIndexes(fromList, toIndex, okMessage) {
+  const pattern = state.pattern;
+  const fromSet = new Set(fromList);
+  if (fromSet.has(toIndex) && fromSet.size === 1) return; // 没变化
+
+  const grid = new Int16Array(pattern.grid);
+  let changed = 0;
+  for (let i = 0; i < grid.length; i++) {
+    const v = grid[i];
+    if (v >= 0 && fromSet.has(v) && v !== toIndex) {
+      grid[i] = toIndex;
+      changed++;
+    }
+  }
+  if (!changed) return;
+
+  // 用调色板重新汇总，保持数据结构一致
+  const next = summarize(grid, pattern.cols, pattern.rows, state.palette);
+
+  state.pattern = next;
+  state.history = null; // 手动改过就不再回退到算法结果
+
+  els.totalBeads.textContent = next.total.toLocaleString();
+  els.totalColors.textContent = String(next.usedColors.length);
+  updateColorHint(next, Number(els.colorRange.value));
+
+  clearSelection();
+  renderLegend(next);
+  paint();
+  toast(okMessage);
 }
 
 /* ─────────── 事件：上传 ─────────── */
@@ -724,6 +846,96 @@ els.sortSeg.addEventListener('click', (e) => {
   state.legendSort = btn.dataset.sort;
   [...els.sortSeg.children].forEach((b) => b.classList.toggle('on', b === btn));
   if (state.pattern) renderLegend(state.pattern);
+});
+
+/* ─────────── 事件：选色 / 合并 / 换色 ─────────── */
+els.legend.addEventListener('click', (e) => {
+  const item = e.target.closest('.legend-item');
+  if (!item || item.dataset.index === undefined) return;
+  toggleSelect(Number(item.dataset.index));
+});
+
+els.mergeClear.addEventListener('click', clearSelection);
+els.mergeBtn.addEventListener('click', mergeSelected);
+els.recolorBtn.addEventListener('click', openPicker);
+
+/* 调色板弹层 */
+function openPicker() {
+  if (!state.palette || !state.selected.size) return;
+
+  const n = state.selected.size;
+  els.pickerTitle.textContent = n === 1 ? '换成哪个颜色？' : `把 ${n} 个颜色都换成？`;
+  els.pickerHint.textContent =
+    n === 1
+      ? '选一个颜色替换当前选中的这个色号。'
+      : `选一个颜色，这 ${n} 个色号的所有格子都会换成它（相当于合并）。`;
+
+  els.pickerSearch.value = '';
+  renderPickerGrid('');
+  els.pickerOverlay.hidden = false;
+  requestAnimationFrame(() => els.pickerSearch.focus());
+}
+
+function renderPickerGrid(filter) {
+  const kw = filter.trim().toUpperCase();
+  const current = new Set(state.selected);
+
+  // 只显示当前色卡里、且不是"已全部被选中"的候选；
+  // 简单起见：全部列出，把选中的做淡处理
+  const frag = document.createDocumentFragment();
+  let shown = 0;
+
+  for (let i = 0; i < state.palette.length; i++) {
+    const c = state.palette[i];
+    if (kw && !c.code.toUpperCase().includes(kw)) continue;
+    shown++;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'picker-swatch' + (current.has(i) ? ' current' : '');
+    btn.dataset.index = String(i);
+
+    const chip = document.createElement('span');
+    chip.className = 'chip-color';
+    chip.style.background = c.hex;
+
+    const label = document.createElement('span');
+    label.className = 'chip-code';
+    label.textContent = c.code;
+
+    btn.append(chip, label);
+    frag.appendChild(btn);
+  }
+
+  if (!shown) {
+    const p = document.createElement('p');
+    p.className = 'picker-empty';
+    p.textContent = '没找到这个色号';
+    frag.appendChild(p);
+  }
+
+  els.pickerGrid.replaceChildren(frag);
+}
+
+els.pickerSearch.addEventListener('input', () => {
+  renderPickerGrid(els.pickerSearch.value);
+});
+
+els.pickerGrid.addEventListener('click', (e) => {
+  const btn = e.target.closest('.picker-swatch');
+  if (!btn) return;
+  recolorSelected(Number(btn.dataset.index));
+  closePicker();
+});
+
+function closePicker() {
+  els.pickerOverlay.hidden = true;
+  els.pickerGrid.replaceChildren();
+}
+els.pickerClose.addEventListener('click', closePicker);
+els.pickerCancel.addEventListener('click', closePicker);
+els.pickerOverlay.addEventListener('click', (e) => {
+  if (e.target === els.pickerOverlay) closePicker();
 });
 
 els.colorRange.addEventListener('input', () => {
