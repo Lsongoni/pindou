@@ -48,6 +48,15 @@ const els = {
   saturationVal: $('saturationVal'),
   dither: $('dither'),
   dropWhite: $('dropWhite'),
+  bgColorRow: $('bgColorRow'),
+  bgDot: $('bgDot'),
+  bgLabel: $('bgLabel'),
+  bgPickBtn: $('bgPickBtn'),
+  bgAutoBtn: $('bgAutoBtn'),
+  bgPickOverlay: $('bgPickOverlay'),
+  bgPickImg: $('bgPickImg'),
+  bgPickClose: $('bgPickClose'),
+  bgPickCancel: $('bgPickCancel'),
   resetAdjBtn: $('resetAdjBtn'),
 
   stage: $('stage'),
@@ -132,6 +141,7 @@ const state = {
   aspect: 0,
   legendSort: 'count',
   selected: new Set(),
+  bgColor: null,
   undoStack: [],
   redoStack: [],
   busy: false,
@@ -409,6 +419,7 @@ function regenerate() {
     adjust: currentAdjust(),
     dither: els.dither.checked,
     dropWhite: els.dropWhite.checked,
+    bgColor: state.bgColor,
     maxColors: Number(els.colorRange.value),
   });
   const ms = Math.round(performance.now() - t0);
@@ -1310,6 +1321,77 @@ let editPaletteMode = false;
 /* 完成 */
 els.editDone.addEventListener('click', () => exitEditMode(true));
 
+/* ─────────── 背景色选择 ─────────── */
+
+/** 同步背景色一栏的显示状态 */
+function syncBgRow() {
+  const on = els.dropWhite.checked;
+  els.bgColorRow.hidden = !on;
+  if (!on) return;
+
+  if (state.bgColor) {
+    const [r, g, b] = state.bgColor;
+    els.bgDot.style.background = `rgb(${r},${g},${b})`;
+    els.bgLabel.textContent = `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+    els.bgAutoBtn.hidden = false;
+  } else {
+    els.bgDot.style.background = '#fff';
+    els.bgLabel.textContent = '自动识别背景色';
+    els.bgAutoBtn.hidden = true;
+  }
+}
+
+/** 打开吸色弹层，把原图铺上去让用户点 */
+function openBgPicker() {
+  if (!state.img) return;
+  els.bgPickImg.src = state.img.src;
+  els.bgPickOverlay.hidden = false;
+}
+
+function closeBgPicker() {
+  els.bgPickOverlay.hidden = true;
+}
+
+/** 在吸色图上点一下：读取该点像素作为背景色 */
+function pickBgFromImage(e) {
+  const img = els.bgPickImg;
+  const rect = img.getBoundingClientRect();
+  const x = Math.round(((e.clientX - rect.left) / rect.width) * img.naturalWidth);
+  const y = Math.round(((e.clientY - rect.top) / rect.height) * img.naturalHeight);
+  if (x < 0 || y < 0 || x >= img.naturalWidth || y >= img.naturalHeight) return;
+
+  const cv = document.createElement('canvas');
+  cv.width = 1;
+  cv.height = 1;
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, x, y, 1, 1, 0, 0, 1, 1);
+  const d = ctx.getImageData(0, 0, 1, 1).data;
+
+  state.bgColor = [d[0], d[1], d[2]];
+  closeBgPicker();
+  syncBgRow();
+  scheduleRegenerate(true);
+  toast(`背景色 #${[d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase()}`);
+}
+
+els.dropWhite.addEventListener('change', () => {
+  syncBgRow();
+  scheduleRegenerate(true);
+});
+els.bgPickBtn.addEventListener('click', openBgPicker);
+els.bgPickClose.addEventListener('click', closeBgPicker);
+els.bgPickCancel.addEventListener('click', closeBgPicker);
+els.bgPickOverlay.addEventListener('click', (e) => {
+  if (e.target === els.bgPickOverlay) closeBgPicker();
+});
+els.bgPickImg.addEventListener('click', pickBgFromImage);
+els.bgAutoBtn.addEventListener('click', () => {
+  state.bgColor = null;
+  syncBgRow();
+  scheduleRegenerate(true);
+  toast('已恢复自动识别');
+});
+
 /* ─────────── 事件：上传 ─────────── */
 els.fileInput.addEventListener('change', (e) => {
   const f = e.target.files && e.target.files[0];
@@ -1602,7 +1684,6 @@ els.colorRange.addEventListener('input', () => {
 );
 
 els.dither.addEventListener('change', () => scheduleRegenerate());
-els.dropWhite.addEventListener('change', () => scheduleRegenerate());
 
 els.resetAdjBtn.addEventListener('click', () => {
   for (const k of ['brightness', 'contrast', 'saturation']) {
@@ -1611,6 +1692,8 @@ els.resetAdjBtn.addEventListener('click', () => {
   }
   els.dither.checked = false;
   els.dropWhite.checked = false;
+  state.bgColor = null;
+  syncBgRow();
   scheduleRegenerate();
   toast('已恢复默认');
 });
@@ -1774,6 +1857,7 @@ function init() {
   getPalette('mard221');
 
   checkBoardWarn();
+  syncBgRow();
 }
 
 init();

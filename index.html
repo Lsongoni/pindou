@@ -152,10 +152,21 @@
           <input type="range" id="saturation" min="-50" max="50" step="1" value="0" />
 
           <div class="field switch-row">
-            <label for="dropWhite">白底变空豆（省豆）</label>
+            <label for="dropWhite">去背景（省豆）</label>
             <input type="checkbox" id="dropWhite" class="switch" />
           </div>
-          <p class="tip small">接近纯白的格子留空不放豆，适合纯色背景的图，成品更干净也更省豆。</p>
+          <p class="tip small">只去掉和图片边缘连通的背景，被描边围住的白色（脸、高光）会保留；交界处也会自动清理，不留灰边。</p>
+
+          <div class="bg-color-row" id="bgColorRow" hidden>
+            <div class="bg-current">
+              <span class="bg-dot" id="bgDot"></span>
+              <span class="bg-label" id="bgLabel">自动识别背景色</span>
+            </div>
+            <div class="bg-btns">
+              <button type="button" class="btn btn-ghost small" id="bgPickBtn">从图上吸色</button>
+              <button type="button" class="link-mini" id="bgAutoBtn" hidden>恢复自动</button>
+            </div>
+          </div>
 
           <div class="field switch-row">
             <label for="dither">混色抖动（细节更丰富）</label>
@@ -340,6 +351,23 @@
       </div>
       <div class="palette-quick" id="paletteQuick"></div>
       <button type="button" class="btn btn-yellow small" id="paletteMore">🎨 色卡</button>
+    </div>
+  </div>
+</div>
+
+<!-- 吸背景色 -->
+<div class="overlay" id="bgPickOverlay" hidden>
+  <div class="sheet-card">
+    <div class="sheet-head">
+      <h3>点一下背景</h3>
+      <button class="btn-round ghost" id="bgPickClose" type="button" aria-label="关闭">✕</button>
+    </div>
+    <p class="sheet-tip">在下面的原图上点一下，就用那个位置的颜色作为背景色。</p>
+    <div class="bgpick-wrap" id="bgPickWrap">
+      <img id="bgPickImg" alt="点击取背景色" />
+    </div>
+    <div class="sheet-actions">
+      <button class="btn btn-ghost" id="bgPickCancel" type="button">取消</button>
     </div>
   </div>
 </div>

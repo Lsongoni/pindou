@@ -216,6 +216,209 @@ export function rasterize(img, maxSide = MAX_SOURCE) {
 }
 
 /**
+ * 从图像四角自动识别背景色。
+ *
+ * 纯色背景的图，四个角基本就是背景色。取中位数比取平均更稳，
+ * 能避开角落里的零星噪点或水印。
+ *
+ * 返回 null 表示四角差异太大（说明没有统一背景），调用方应回退到默认处理。
+ */
+export function estimateBgColor(px, cols, rows, radius = 3) {
+  const samples = [];
+  const push = (x, y) => {
+    if (x < 0 || x >= cols || y < 0 || y >= rows) return;
+    const o = (y * cols + x) * 4;
+    if (px[o + 3] < 128) return;
+    samples.push([px[o], px[o + 1], px[o + 2]]);
+  };
+
+  const r = Math.min(radius, Math.floor(cols / 2), Math.floor(rows / 2));
+  for (let dy = 0; dy < r; dy++) {
+    for (let dx = 0; dx < r; dx++) {
+      push(dx, dy);
+      push(cols - 1 - dx, dy);
+      push(dx, rows - 1 - dy);
+      push(cols - 1 - dx, rows - 1 - dy);
+    }
+  }
+  if (!samples.length) return null;
+
+  const med = (i) => {
+    const v = samples.map((s) => s[i]).sort((a, b) => a - b);
+    return v[Math.floor(v.length / 2)];
+  };
+  const bg = [med(0), med(1), med(2)];
+
+  // 检查四角是否足够一致：偏差过大说明不是纯色背景
+  let maxDev = 0;
+  for (const s of samples) {
+    for (let i = 0; i < 3; i++) maxDev = Math.max(maxDev, Math.abs(s[i] - bg[i]));
+  }
+  // 偏差超过 48 认为背景不统一，不用自动识别
+  if (maxDev > 48) return null;
+
+  return bg;
+}
+
+/** 两个颜色是否接近（按 RGB 分量差判断，够用且快） */
+function colorClose(r, g, b, target, tol) {
+  return (
+    Math.abs(r - target[0]) <= tol &&
+    Math.abs(g - target[1]) <= tol &&
+    Math.abs(b - target[2]) <= tol
+  );
+}
+
+/**
+ * 从图像四条边出发做连通区域扩散，标记出「真正的外部背景」。
+ *
+ * 为什么必须这样：如果只按颜色判断（"是白的就挖掉"），
+ * 人物内部被描边围住的白色区域（脸、衣服高光）也会被误删。
+ * 它们虽然同样是白色，但和外框不连通，属于主体的一部分。
+ *
+ * @param {Float32Array} px   降采样后的像素 [r,g,b,a,...]
+ * @param {number} cols
+ * @param {number} rows
+ * @param {Array} bgColor     背景色 [r,g,b]
+ * @param {number} tol        容差
+ * @returns {Uint8Array}      1 = 外部背景，0 = 主体（含内部白）
+ */
+export function floodBackground(px, cols, rows, bgColor, tol = 30) {
+  const n = cols * rows;
+  const isBgCell = new Uint8Array(n);
+
+  // 先把所有"颜色接近背景色"的格子标出来
+  for (let i = 0; i < n; i++) {
+    const o = i * 4;
+    if (px[o + 3] < 0.45) {
+      isBgCell[i] = 1; // 透明也算背景
+    } else if (colorClose(px[o], px[o + 1], px[o + 2], bgColor, tol)) {
+      isBgCell[i] = 1;
+    }
+  }
+
+  // 从四条边上的背景格出发，做 BFS，只保留能连到边缘的那片
+  const out = new Uint8Array(n);
+  const queue = new Int32Array(n);
+  let head = 0;
+  let tail = 0;
+
+  const push = (i) => {
+    if (isBgCell[i] && !out[i]) {
+      out[i] = 1;
+      queue[tail++] = i;
+    }
+  };
+
+  // 种子：四条边
+  for (let x = 0; x < cols; x++) {
+    push(x); // 上边
+    push((rows - 1) * cols + x); // 下边
+  }
+  for (let y = 0; y < rows; y++) {
+    push(y * cols); // 左边
+    push(y * cols + cols - 1); // 右边
+  }
+
+  // BFS 四连通扩散
+  while (head < tail) {
+    const i = queue[head++];
+    const x = i % cols;
+    const y = (i / cols) | 0;
+
+    if (x > 0) push(i - 1);
+    if (x < cols - 1) push(i + 1);
+    if (y > 0) push(i - cols);
+    if (y < rows - 1) push(i + cols);
+  }
+
+  return out;
+}
+
+/**
+ * 边缘去污：背景和主体交界处的格子，降采样后是两者的混合色，
+ * 直接取色就会得到一圈灰边。
+ *
+ * 判据要克制，不能只看邻居数量——那样会把人物整体削掉一圈。
+ * 这里同时要求「自身颜色确实接近背景色」才清掉：
+ * 一个深色轮廓格即使被背景包围也会保留，而半白半头发的模糊格会被清掉。
+ */
+export function cleanEdges(px, bg, grid, cols, rows, bgColor, tol = 34) {
+  const n = cols * rows;
+  const toBg = [];
+
+  for (let i = 0; i < n; i++) {
+    if (bg[i]) continue;
+    const x = i % cols;
+    const y = (i / cols) | 0;
+
+    // 必须有背景邻居，否则是主体内部
+    let hasBgN = false;
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || nx >= cols || ny < 0 || ny >= rows) continue;
+      if (bg[ny * cols + nx]) {
+        hasBgN = true;
+        break;
+      }
+    }
+    if (!hasBgN) continue;
+
+    // 自身颜色也要接近背景色，才认定是背景的毛边
+    const o = i * 4;
+    if (colorClose(px[o], px[o + 1], px[o + 2], bgColor, tol)) toBg.push(i);
+  }
+
+  for (const i of toBg) {
+    bg[i] = 1;
+    grid[i] = -1;
+  }
+}
+
+/**
+ * 去孤立点：被背景完全包围、面积又很小的主体碎块清除掉
+ * （通常是描边噪点、水印残渣）。
+ */
+export function removeIsolated(bg, grid, cols, rows, minSize = 3) {
+  const n = cols * rows;
+  const seen = new Uint8Array(n);
+
+  for (let i = 0; i < n; i++) {
+    if (bg[i] || seen[i] || grid[i] < 0) continue;
+
+    // 收集这个连通块
+    const comp = [];
+    const stack = [i];
+    seen[i] = 1;
+
+    while (stack.length) {
+      const cur = stack.pop();
+      comp.push(cur);
+      const x = cur % cols;
+      const y = (cur / cols) | 0;
+
+      for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || nx >= cols || ny < 0 || ny >= rows) continue;
+        const ni = ny * cols + nx;
+        if (seen[ni] || bg[ni] || grid[ni] < 0) continue;
+        seen[ni] = 1;
+        stack.push(ni);
+      }
+    }
+
+    if (comp.length < minSize) {
+      for (const c of comp) {
+        bg[c] = 1;
+        grid[c] = -1;
+      }
+    }
+  }
+}
+
+/**
  * 区域平均降采样（box filter），逐像素覆盖计算，结果比浏览器缩放更稳定
  * 返回 Float32Array，每格 [r,g,b,a]
  */
@@ -359,11 +562,24 @@ export function generatePattern(opts) {
     adjust = DEFAULT_ADJUST,
     dither = false,
     dropWhite = false,
+    bgColor = null, // [r,g,b] 自定义背景色，null 则用默认"近白"
     alphaThreshold = 0.45,
   } = opts;
 
   const px = downsample(imageData, cols, rows);
   applyAdjust(px, adjust);
+
+  // ── 背景识别 ──
+  // 关键：必须从图片边缘做连通扩散，只清「和外界连通」的背景。
+  // 单纯按颜色判断会把人物内部被描边围住的白色（脸、高光）一起挖掉。
+  let bgMask = null;
+  let usedBgColor = null;
+
+  if (dropWhite || bgColor) {
+    // 用户没指定背景色就自动从四角识别；识别失败则回退到"近白"
+    usedBgColor = bgColor || estimateBgColor(px, cols, rows) || [255, 255, 255];
+    bgMask = floodBackground(px, cols, rows, usedBgColor, 30);
+  }
 
   const grid = new Int16Array(cols * rows).fill(-1);
 
@@ -387,8 +603,8 @@ export function generatePattern(opts) {
       const g = clamp(buf[i + 1]);
       const b = clamp(buf[i + 2]);
 
-      // 近白背景 → 空豆（可选）
-      if (dropWhite && r > 243 && g > 243 && b > 243) {
+      // 外部连通背景 → 空豆
+      if (bgMask && bgMask[y * cols + x]) {
         grid[y * cols + x] = -1;
         continue;
       }
@@ -412,6 +628,14 @@ export function generatePattern(opts) {
         }
       }
     }
+  }
+
+  // ── 后处理 ──
+  if (bgMask) {
+    // 交界处的混合色归队，消除"一圈灰边"
+    cleanEdges(px, bgMask, grid, cols, rows, usedBgColor, 34);
+    // 清掉零星的主体碎块
+    removeIsolated(bgMask, grid, cols, rows, 3);
   }
 
   return summarize(grid, cols, rows, palette);
