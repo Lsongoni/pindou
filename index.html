@@ -6,13 +6,13 @@
 <meta name="theme-color" content="#FDF3DC" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-<meta name="apple-mobile-web-app-title" content="小豆格" />
+<meta name="apple-mobile-web-app-title" content="拼豆图纸" />
 <meta name="format-detection" content="telephone=no" />
 <meta name="description" content="把任意图片一键转成 MARD 色号拼豆图纸：上传图片 → 自动生成 → 保存图纸，附带用色清单和购豆数量。" />
 <link rel="apple-touch-icon" href="icons/icon-180.png" />
 <link rel="icon" href="icons/icon-180.png" />
 <link rel="manifest" href="manifest.webmanifest" />
-<title>小豆格 · 拼豆图纸生成器</title>
+<title>拼豆图纸生成器</title>
 <link rel="stylesheet" href="src/style.css" />
 </head>
 <body>
@@ -20,17 +20,21 @@
 
   <header class="topbar">
     <div class="brand">
-      <div class="logo-dots" aria-hidden="true">
-        <i style="--c:#F4587E"></i><i style="--c:#FFB627"></i><i style="--c:#7FD1F5"></i>
-        <i style="--c:#FFD84D"></i><i style="--c:#5FC97A"></i><i style="--c:#C084FC"></i>
-        <i style="--c:#5BC8F5"></i><i style="--c:#F472B6"></i><i style="--c:#FF8A5B"></i>
+      <div class="logo-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="34" height="34">
+          <rect x="1" y="1" width="30" height="30" rx="8" fill="#FFF6CF" stroke="#3A2E39" stroke-width="2.5"/>
+          <circle cx="10" cy="10" r="4" fill="none" stroke="#3A2E39" stroke-width="2.2"/>
+          <circle cx="22" cy="10" r="4" fill="none" stroke="#F4587E" stroke-width="2.6"/>
+          <circle cx="10" cy="22" r="4" fill="none" stroke="#5BC8F5" stroke-width="2.6"/>
+          <circle cx="22" cy="22" r="4" fill="none" stroke="#FFD84D" stroke-width="2.6"/>
+        </svg>
       </div>
       <div class="brand-text">
-        <h1>小豆格</h1>
-        <p>PIXEL BEAD STUDIO</p>
+        <h1>拼豆图纸</h1>
+        <p>图片一键转图纸</p>
       </div>
     </div>
-    <button class="chip" id="helpBtn" type="button">咕嘎咕嘎</button>
+    <button class="chip" id="helpBtn" type="button">怎么用</button>
   </header>
 
   <div class="steps" aria-hidden="true">

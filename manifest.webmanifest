@@ -1,6 +1,6 @@
 {
-  "name": "小豆格 · 拼豆图纸生成器",
-  "short_name": "小豆格",
+  "name": "拼豆图纸生成器",
+  "short_name": "拼豆图纸",
   "description": "把图片一键转成 MARD 色号拼豆图纸，带用色清单和购豆数量。",
   "start_url": "./",
   "scope": "./",

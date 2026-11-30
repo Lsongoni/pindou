@@ -394,7 +394,7 @@ export function exportSheet(pattern, palette, meta) {
   ctx.fillStyle = 'rgba(58,46,57,.42)';
   ctx.font = '700 17px -apple-system, "PingFang SC", Helvetica, Arial, sans-serif';
   ctx.fillText(
-    '小豆格 PIXEL BEAD STUDIO · 屏幕色与实物豆存在色差，请以实体色卡为准',
+    '拼豆图纸生成器 · 屏幕色与实物豆存在色差，请以实体色卡为准',
     W / 2,
     H - 34
   );

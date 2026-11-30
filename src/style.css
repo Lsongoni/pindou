@@ -1,4 +1,4 @@
-/* 小豆格 · PIXEL BEAD STUDIO
+/* 拼豆图纸生成器
    移动端优先（iPhone 16 主目标），奶油糖果风 */
 
 :root {
@@ -57,18 +57,12 @@ body {
 
 .brand { display: flex; align-items: center; gap: 10px; }
 
-.logo-dots {
+.logo-mark {
   display: grid;
-  grid-template-columns: repeat(3, 10px);
-  gap: 3px;
-  transform: rotate(-6deg);
+  place-items: center;
+  flex: none;
 }
-.logo-dots i {
-  width: 10px; height: 10px;
-  border-radius: 50%;
-  background: var(--c);
-  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, .18);
-}
+.logo-mark svg { display: block; }
 
 .brand-text h1 {
   margin: 0;
