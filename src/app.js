@@ -81,6 +81,7 @@ const els = {
   pickerCancel: $('pickerCancel'),
 
   savePng: $('savePng'),
+  undoBtn: $('undoBtn'),
 
   sheetOverlay: $('sheetOverlay'),
   sheetImg: $('sheetImg'),
@@ -112,7 +113,8 @@ const state = {
   aspect: 0,
   legendSort: 'count',
   selected: new Set(),
-  history: null,
+  undoStack: [],
+  mergeCandidates: [],
   busy: false,
 };
 
@@ -206,7 +208,8 @@ function clearImage() {
   state.imageData = null;
   state.pattern = null;
   state.selected.clear();
-  state.history = null;
+  state.undoStack = [];
+  syncUndoButton();
   els.fileInput.value = '';
   els.thumbRow.hidden = true;
   els.stageEmpty.hidden = false;
@@ -393,20 +396,15 @@ function regenerate() {
   // 图片本身用不到这么多色时，实际色数可以更少（比如设 18 只用了 7 色），
   // 所以绝不能去改滑块上的数字——那会让人误以为设置被覆盖了。
 
-  state.pattern = pattern;
   state.palette = palette;
+  // 重新生成会得到全新的图案，之前的撤销历史不再适用
+  state.undoStack = [];
+  syncUndoButton();
 
   els.stageEmpty.hidden = true;
   els.savePng.disabled = false;
 
-  els.totalBeads.textContent = pattern.total.toLocaleString();
-  els.totalColors.textContent = String(pattern.usedColors.length);
-  els.gridSize.textContent = `${cols}×${rows}`;
-
-  updateColorHint(pattern, Number(els.colorRange.value));
-
-  renderLegend(pattern);
-  paint();
+  applyPattern(pattern);
 
   // 出图后自动适应宽度，保证一上来就能看到全图范围
   requestAnimationFrame(() => {
@@ -615,9 +613,8 @@ function clearSelection() {
 }
 
 /**
- * 把选中的颜色合并成一个。
- * 目标色默认取「选中里用量最多的那个」，符合直觉：
- * 把零散的小颜色并进主色，而不是反过来。
+ * 合并：让用户自己指定合并成哪一个颜色。
+ * 不自动挑选目标——用户选 ABC 三色，应该由他决定并成 A、B 还是 C。
  */
 function mergeSelected() {
   if (!state.pattern || state.selected.size < 2) return;
@@ -626,13 +623,47 @@ function mergeSelected() {
   const picked = used.filter((c) => state.selected.has(c.index));
   if (picked.length < 2) return;
 
-  const target = picked.reduce((a, b) => (b.count > a.count ? b : a));
+  openMergePicker(picked);
+}
 
-  remapIndexes(
-    picked.map((c) => c.index),
-    target.index,
-    `已合并 ${picked.length} 色 → ${target.code}`
-  );
+/**
+ * 合并目标选择层：列出选中的颜色，让用户点一个作为保留色。
+ */
+function openMergePicker(picked) {
+  state.mergeCandidates = picked;
+
+  els.pickerTitle.textContent = `合并成哪一个？`;
+  els.pickerHint.textContent = `选中的 ${picked.length} 个颜色会全部变成你点的那个。`;
+
+  // 这些候选都在当前使用中，直接按用量排序展示
+  const frag = document.createDocumentFragment();
+  for (const c of picked) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'picker-swatch merge-candidate';
+    btn.dataset.index = String(c.index);
+
+    const chip = document.createElement('span');
+    chip.className = 'chip-color';
+    chip.style.background = c.hex;
+
+    const label = document.createElement('span');
+    label.className = 'chip-code';
+    label.textContent = c.code;
+
+    const cnt = document.createElement('span');
+    cnt.className = 'chip-count';
+    cnt.textContent = `${c.count} 颗`;
+
+    btn.append(chip, label, cnt);
+    frag.appendChild(btn);
+  }
+
+  els.pickerGrid.replaceChildren(frag);
+  els.pickerSearch.hidden = true;
+  els.pickerMode = 'merge';
+  els.pickerOverlay.hidden = false;
+  requestAnimationFrame(() => els.pickerOverlay.scrollIntoView({ block: 'end' }));
 }
 
 /**
@@ -666,18 +697,67 @@ function remapIndexes(fromList, toIndex, okMessage) {
 
   // 用调色板重新汇总，保持数据结构一致
   const next = summarize(grid, pattern.cols, pattern.rows, state.palette);
-
-  state.pattern = next;
-  state.history = null; // 手动改过就不再回退到算法结果
-
-  els.totalBeads.textContent = next.total.toLocaleString();
-  els.totalColors.textContent = String(next.usedColors.length);
-  updateColorHint(next, Number(els.colorRange.value));
+  // record=true：先压撤销栈再应用
+  applyPattern(next, { record: true });
 
   clearSelection();
-  renderLegend(next);
-  paint();
   toast(okMessage);
+}
+
+/* ─────────── 撤销 ─────────── */
+const UNDO_LIMIT = 30;
+
+/**
+ * 把当前图案压入撤销栈。
+ * 只存 grid 的副本 —— 它是唯一会变的状态，
+ * 调色板和尺寸不变，不需要一起存。
+ */
+function pushUndo() {
+  if (!state.pattern) return;
+  state.undoStack.push({
+    grid: new Int16Array(state.pattern.grid),
+    cols: state.pattern.cols,
+    rows: state.pattern.rows,
+  });
+  if (state.undoStack.length > UNDO_LIMIT) state.undoStack.shift();
+  syncUndoButton();
+}
+
+function undo() {
+  const prev = state.undoStack.pop();
+  if (!prev) return;
+
+  const restored = summarize(prev.grid, prev.cols, prev.rows, state.palette);
+  clearSelection();
+  applyPattern(restored, { record: false });
+  syncUndoButton();
+  toast('已撤销');
+}
+
+function syncUndoButton() {
+  if (!els.undoBtn) return;
+  const n = state.undoStack.length;
+  els.undoBtn.disabled = n === 0;
+  els.undoBtn.textContent = n > 0 ? `撤销 (${n})` : '撤销';
+}
+
+/**
+ * 应用一份新的图案到所有视图。
+ * record=false 时不再压撤销栈（撤销本身调用时用）。
+ */
+function applyPattern(pattern, opts = {}) {
+  const { record = false } = opts;
+  if (record) pushUndo();
+
+  state.pattern = pattern;
+
+  els.totalBeads.textContent = pattern.total.toLocaleString();
+  els.totalColors.textContent = String(pattern.usedColors.length);
+  els.gridSize.textContent = `${pattern.cols}×${pattern.rows}`;
+  updateColorHint(pattern, Number(els.colorRange.value));
+
+  renderLegend(pattern);
+  paint();
 }
 
 /* ─────────── 事件：上传 ─────────── */
@@ -858,10 +938,14 @@ els.legend.addEventListener('click', (e) => {
 els.mergeClear.addEventListener('click', clearSelection);
 els.mergeBtn.addEventListener('click', mergeSelected);
 els.recolorBtn.addEventListener('click', openPicker);
+els.undoBtn.addEventListener('click', undo);
 
 /* 调色板弹层 */
 function openPicker() {
   if (!state.palette || !state.selected.size) return;
+
+  state.pickerMode = 'recolor';
+  els.pickerSearch.hidden = false;
 
   const n = state.selected.size;
   els.pickerTitle.textContent = n === 1 ? '换成哪个颜色？' : `把 ${n} 个颜色都换成？`;
@@ -924,13 +1008,26 @@ els.pickerSearch.addEventListener('input', () => {
 els.pickerGrid.addEventListener('click', (e) => {
   const btn = e.target.closest('.picker-swatch');
   if (!btn) return;
-  recolorSelected(Number(btn.dataset.index));
+  const idx = Number(btn.dataset.index);
   closePicker();
+
+  if (state.pickerMode === 'merge') {
+    // 合并：用户点谁就并成谁
+    const target = state.mergeCandidates.find((c) => c.index === idx);
+    if (!target) return;
+    const from = state.mergeCandidates.map((c) => c.index);
+    remapIndexes(from, idx, `已合并 ${from.length} 色 → ${target.code}`);
+  } else {
+    recolorSelected(idx);
+  }
 });
 
 function closePicker() {
   els.pickerOverlay.hidden = true;
   els.pickerGrid.replaceChildren();
+  els.pickerSearch.hidden = false;
+  state.pickerMode = 'recolor';
+  state.mergeCandidates = [];
 }
 els.pickerClose.addEventListener('click', closePicker);
 els.pickerCancel.addEventListener('click', closePicker);

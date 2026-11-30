@@ -590,6 +590,21 @@ input[type="range"]::-moz-range-thumb {
   font-weight: 900;
   color: var(--ink);
 }
+.picker-swatch .chip-count {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+/* 合并候选：显示颗数，网格更宽一些 */
+.picker-swatch.merge-candidate {
+  padding: 8px 4px;
+  gap: 3px;
+}
+.picker-swatch.merge-candidate .chip-color {
+  width: 40px;
+  height: 40px;
+}
 .picker-swatch.current {
   background: var(--yellow-soft);
   border-color: var(--pink);
