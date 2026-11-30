@@ -6,13 +6,24 @@
    - 硬边框、零圆角（或极小圆角），像游戏 UI 面板
    - 双层立体投影：深色描边 + 内侧高光，模拟木质/石质面板
    - 高饱和大地色系：草绿、土黄、木褐、天空蓝
-   - 标题用像素字体（拉丁字符），中文回退到系统字体保证可读 */
 
-/* 像素字体：DotGothic16 支持日文假名与部分汉字，最适合这类界面。
-   加载失败会自动回退到系统字体，不影响任何功能。 */
-@import url('https://fonts.googleapis.com/css2?family=DotGothic16&display=swap');
+   字体说明（重要）：
+   之前尝试用 DotGothic16 像素字体，实际效果很差，原因是——
+     1. 它是日文字体，不含简体中文（如"图""纸"），这些字回退系统字体，
+        导致同一行里混用两种字形；
+     2. 它只有 400 一个字重，而界面里写了 800/900，
+        浏览器只能合成伪粗体，文字发虚；
+     3. 依赖外网加载，123 个分片只加载了 17 个，首屏还可能闪字。
+   因此改为统一使用系统字体。像素风由边框、配色、硬投影体现，
+   不依赖字体，同时也更快更可靠。
+   */
 
+/* 两个字体栈：正文用无衬线，数字/色号用等宽（便于逐位对照） */
 :root {
+  --font-ui: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", "Source Han Sans SC", "Noto Sans CJK SC", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Menlo", "Consolas", "PingFang SC", monospace;
+
   /* ── 星露谷大地色 ── */
   --cream: #f4e4bc;        /* 主背景：麦田米 */
   --cream-deep: #e0c894;   /* 背景暗部 */
@@ -41,9 +52,6 @@
   --shadow: 3px 3px 0 var(--ink);
   --shadow-sm: 2px 2px 0 var(--ink);
   --safe-b: env(safe-area-inset-bottom, 0px);
-
-  /* 像素字体栈 */
-  --font-pixel: 'DotGothic16', 'Press Start 2P', ui-monospace, monospace;
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -56,10 +64,11 @@ html, body {
   padding: 0;
   background: var(--grass);
   color: var(--ink);
-  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
-    "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+  font-family: var(--font-ui);
   -webkit-text-size-adjust: 100%;
   overscroll-behavior-y: contain;
+  /* 中文字面本身较宽，负一点字距让标题更紧凑有力 */
+  -webkit-font-smoothing: antialiased;
 }
 
 body {
@@ -98,7 +107,7 @@ body {
   margin: 0;
   font-size: 26px;
   letter-spacing: 2px;
-  font-weight: 900;
+  font-weight: 700;
   line-height: 1.1;
 }
 .brand-text p {
@@ -113,7 +122,7 @@ body {
   border: 2px solid var(--ink);
   background: linear-gradient(135deg, #ff7ea8, #f4587e);
   color: #fff;
-  font-weight: 800;
+  font-weight: 600;
   font-size: 13px;
   padding: 8px 16px;
   border-radius: 999px;
@@ -172,7 +181,7 @@ body {
 .card-head h2 {
   margin: 0;
   font-size: 20px;
-  font-weight: 900;
+  font-weight: 700;
   letter-spacing: .5px;
   position: relative;
 }
@@ -190,7 +199,7 @@ body {
   border-radius: 50%;
   background: var(--pink);
   color: #fff;
-  font-weight: 900;
+  font-weight: 700;
   font-size: 15px;
   border: 2.5px solid var(--ink);
 }
@@ -212,7 +221,7 @@ body {
 }
 .dropzone.drag { background: var(--blue-soft); border-color: var(--blue); }
 .dz-icon { font-size: 44px; line-height: 1; }
-.dz-title { margin: 10px 0 4px; font-size: 17px; font-weight: 900; }
+.dz-title { margin: 10px 0 4px; font-size: 17px; font-weight: 700; }
 .dz-hint { margin: 0 0 16px; font-size: 13px; color: var(--ink-soft); }
 
 /* ───────── 按钮 ───────── */
@@ -225,7 +234,7 @@ body {
   border-radius: 999px;
   padding: 12px 28px;
   font-size: 16px;
-  font-weight: 900;
+  font-weight: 700;
   font-family: inherit;
   color: var(--ink);
   background: var(--white);
@@ -252,7 +261,7 @@ body {
   padding: 4px;
   font-family: inherit;
   font-size: 14px;
-  font-weight: 800;
+  font-weight: 600;
   color: var(--pink);
   text-decoration: underline wavy rgba(244, 88, 126, .5);
   text-underline-offset: 4px;
@@ -280,7 +289,7 @@ body {
 }
 .thumb-meta { min-width: 0; flex: 1; }
 .thumb-name {
-  margin: 0; font-size: 14px; font-weight: 800;
+  margin: 0; font-size: 14px; font-weight: 600;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .thumb-meta .muted { margin: 3px 0 8px; font-size: 12px; }
@@ -297,14 +306,14 @@ body {
   gap: 10px;
   margin: 16px 0 8px;
 }
-.field label { font-size: 15px; font-weight: 800; }
+.field label { font-size: 15px; font-weight: 600; }
 
 .select {
   flex: 1 1 auto;
   min-width: 0;
   padding: 12px 14px;
   font-size: 14.5px;
-  font-weight: 800;
+  font-weight: 600;
   font-family: inherit;
   color: var(--ink);
   border: 2.5px solid var(--ink);
@@ -338,7 +347,7 @@ body {
   border-radius: 999px;
   border: 2.5px solid var(--ink);
   background: var(--yellow);
-  font-weight: 900;
+  font-weight: 700;
   font-size: 15px;
   font-variant-numeric: tabular-nums;
 }
@@ -426,7 +435,7 @@ input[type="range"]::-moz-range-thumb {
   padding: 8px 6px;
   font-family: inherit;
   font-size: 13px;
-  font-weight: 800;
+  font-weight: 600;
   color: var(--ink);
   background: var(--blue-soft);
   border: 2.5px solid var(--ink);
@@ -468,7 +477,7 @@ input[type="range"]::-moz-range-thumb {
   padding: 8px 10px;
   font-family: inherit;
   font-size: 16px;
-  font-weight: 900;
+  font-weight: 700;
   text-align: center;
   color: var(--ink);
   background: var(--yellow);
@@ -533,7 +542,7 @@ input[type="range"]::-moz-range-thumb {
   background: var(--pink);
   color: #fff;
   font-size: 11px;
-  font-weight: 900;
+  font-weight: 700;
   border: 2px solid var(--white);
 }
 
@@ -550,7 +559,7 @@ input[type="range"]::-moz-range-thumb {
 }
 .merge-info {
   font-size: 13px;
-  font-weight: 800;
+  font-weight: 600;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -617,7 +626,7 @@ input[type="range"]::-moz-range-thumb {
 }
 .picker-swatch .chip-code {
   font-size: 11px;
-  font-weight: 900;
+  font-weight: 700;
   color: var(--ink);
 }
 .picker-swatch.current {
@@ -683,7 +692,7 @@ input[type="range"]::-moz-range-thumb {
 .edit-head h3 {
   margin: 0;
   font-size: 20px;
-  font-weight: 900;
+  font-weight: 700;
   letter-spacing: 1px;
 }
 .edit-spacer { width: 84px; }
@@ -691,7 +700,7 @@ input[type="range"]::-moz-range-thumb {
   padding: 9px 20px;
   font-family: inherit;
   font-size: 15px;
-  font-weight: 900;
+  font-weight: 700;
   color: #fff;
   background: var(--green);
   border: 2.5px solid var(--ink);
@@ -712,7 +721,7 @@ input[type="range"]::-moz-range-thumb {
   padding: 12px 4px;
   font-family: inherit;
   font-size: 13px;
-  font-weight: 800;
+  font-weight: 600;
   color: var(--ink);
   background: var(--white);
   border: 2.5px solid var(--ink);
@@ -741,13 +750,13 @@ input[type="range"]::-moz-range-thumb {
   width: auto;
   padding: 0 16px;
   font-size: 14px;
-  font-weight: 900;
+  font-weight: 700;
 }
 .edit-zoom-val {
   min-width: 54px;
   text-align: center;
   font-size: 15px;
-  font-weight: 900;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
@@ -812,7 +821,7 @@ input[type="range"]::-moz-range-thumb {
 }
 .palette-code {
   font-size: 11px;
-  font-weight: 900;
+  font-weight: 700;
   color: var(--ink-soft);
 }
 .palette-quick {
@@ -951,7 +960,7 @@ input[type="checkbox"].switch:checked::after { left: 27px; }
 .more summary {
   padding: 13px 0;
   font-size: 14px;
-  font-weight: 800;
+  font-weight: 600;
   cursor: pointer;
   list-style: none;
   display: flex;
@@ -989,7 +998,7 @@ input[type="checkbox"].switch:checked::after { left: 27px; }
   background: transparent;
   font-family: inherit;
   font-size: 13px;
-  font-weight: 800;
+  font-weight: 600;
   padding: 8px 16px;
   color: var(--ink-soft);
   cursor: pointer;
@@ -1004,7 +1013,7 @@ input[type="checkbox"].switch:checked::after { left: 27px; }
   border-radius: 999px;
   padding: 6px 12px;
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 600;
   font-family: inherit;
   cursor: pointer;
 }
@@ -1072,7 +1081,7 @@ input[type="checkbox"].switch:checked::after { left: 27px; }
   font-size: 12px;
 }
 .zoom-label {
-  font-weight: 800;
+  font-weight: 600;
   color: var(--ink-soft);
   font-variant-numeric: tabular-nums;
   min-width: 42px;
@@ -1083,7 +1092,7 @@ input[type="checkbox"].switch:checked::after { left: 27px; }
   padding: 2px 0;
   font-family: inherit;
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 600;
   color: var(--pink);
   text-decoration: underline wavy rgba(244, 88, 126, .45);
   text-underline-offset: 3px;
@@ -1097,7 +1106,7 @@ input[type="checkbox"].switch:checked::after { left: 27px; }
   border: 2.5px solid var(--ink);
   background: var(--white);
   font-size: 20px;
-  font-weight: 900;
+  font-weight: 700;
   line-height: 1;
   display: grid;
   place-items: center;
@@ -1128,7 +1137,7 @@ input[type="checkbox"].switch:checked::after { left: 27px; }
 .totals b {
   display: block;
   font-size: 20px;
-  font-weight: 900;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
 }
@@ -1140,7 +1149,7 @@ input[type="checkbox"].switch:checked::after { left: 27px; }
   align-items: baseline;
   gap: 8px;
   font-size: 16px;
-  font-weight: 900;
+  font-weight: 700;
   margin: 20px 0 10px;
 }
 .legend {
@@ -1172,11 +1181,11 @@ input[type="checkbox"].switch:checked::after { left: 27px; }
   border-radius: 7px;
   border: 2px solid rgba(0, 0, 0, .45);
 }
-.legend-item .code { font-weight: 900; font-size: 14px; font-variant-numeric: tabular-nums; }
+.legend-item .code { font-weight: 700; font-size: 14px; font-variant-numeric: tabular-nums; }
 .legend-item .count {
   margin-left: auto;
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 600;
   color: var(--ink-soft);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -1273,7 +1282,7 @@ input[type="checkbox"].switch:checked::after { left: 27px; }
   justify-content: space-between;
   margin-bottom: 8px;
 }
-.sheet-head h3 { margin: 0; font-size: 18px; font-weight: 900; }
+.sheet-head h3 { margin: 0; font-size: 18px; font-weight: 700; }
 .sheet-tip { margin: 0 0 12px; font-size: 12.5px; color: var(--ink-soft); }
 .sheet-tip b { color: var(--pink); }
 
@@ -1343,23 +1352,39 @@ input[type="checkbox"].switch:checked::after { left: 27px; }
    只改视觉，不动任何布局尺寸、定位、显隐逻辑，保证功能零回归。
    ═══════════════════════════════════════════════════════════════ */
 
-/* ── 全局：硬边 + 像素字 ── */
-/* 像素字体只用在标题和大号数字上。小字（12px 以下）用像素字体容易糊成一团，
-   所以只给有限几个元素指定，其余保持系统字体保证可读性。 */
-h1, h2, h3, .num, .totals b, .btn, .btn-done,
-.tool, .preset, .zoom-label, .zoom-meta,
-.edit-zoom-val, .step-pill b, .btn-round {
-  font-family: var(--font-pixel), -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+/* ── 全局：硬边 ── */
+/* 字体统一走系统字体（见文件顶部的说明）。
+   中文系统字体（苹方/思源黑）的字重通常只有 300/400/500/600，
+   写 800/900 会触发浏览器合成伪粗体，笔画粘连发糊。
+   这里把界面用到的字重统一压到系统真实存在的档位。 */
+h1, h2, h3 {
   letter-spacing: .5px;
+  font-weight: 700;
 }
+/* 标题不加白色投影——浅色面板上双影会让文字看起来发虚 */
+.brand-text h1 { text-shadow: 2px 2px 0 var(--ink); }
 
-/* 色号、数量这类需要精确对照的文本，必须清晰 → 用系统等宽字体 */
+/* 色号、数量这类需要精确对照的文本 → 等宽，逐位对齐 */
 .legend-item .code, .legend-item .count, .badge, .numin,
-.picker-swatch .chip-code, .palette-code, .swatch + .code {
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+.picker-swatch .chip-code, .palette-code {
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0;
 }
+/* 大号统计数字也走等宽，数字宽度一致更整齐 */
+.totals b { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+/* 统一修正过重的字重：800/900 → 600（系统字体真实存在的最高档） */
+.btn, .btn-done, .tool, .preset, .field label, .select, .numin,
+.badge, .num, .legend-item .code, .legend-item .count,
+.totals b, .totals span, .card-head h2, .legend-title,
+.steps, .step-pill b, .more summary, .seg button, .tg,
+.picker-swatch .chip-code, .palette-code, .zoom-label,
+.edit-zoom-val, .link-mini, .update-hint, .color-hint, .warn, .footer-note {
+  font-weight: 600;
+}
+/* 大标题和小徽章保留略重的手感 */
+.legend-title, .card-head h2, .totals b { font-weight: 700; }
 
 /* 所有圆角一律压成像素直角 */
 .card, .dropzone, .thumb-row, .thumb-row img, .btn, .chip, .badge, .numin,
@@ -1592,6 +1617,8 @@ input[type="range"]::-moz-range-thumb {
   border: 2.5px solid var(--ink);
   box-shadow: 2px 2px 0 var(--ink);
   background: var(--white);
+  /* 选中角标会溢出到框外，需要留出空间否则被裁 */
+  overflow: visible;
 }
 .legend-item.selected {
   background: var(--yellow-soft);
@@ -1602,7 +1629,17 @@ input[type="range"]::-moz-range-thumb {
   border-radius: 2px;
   background: var(--pink);
   border: 2px solid var(--ink);
+  /* 往内收一点，避免超出父容器可视区 */
+  top: -5px;
+  right: -5px;
+  width: 17px;
+  height: 17px;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--white);
 }
+/* 图例容器也要放开裁剪，否则角标看不见 */
+.legend { overflow: visible; }
 .swatch { border: 2px solid var(--ink); }
 
 /* ── 图标按钮 ── */
@@ -1750,7 +1787,7 @@ input[type="range"]::-moz-range-thumb {
   color: var(--wood-dark);
   text-decoration: underline wavy rgba(122, 90, 58, .5);
   text-underline-offset: 3px;
-  font-weight: 800;
+  font-weight: 600;
 }
 .zoom-meta { color: var(--ink-soft); }
 .zoom-label { color: var(--ink); }
