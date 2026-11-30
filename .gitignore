@@ -1,0 +1,7 @@
+# 开发脚本与临时文件，不参与部署
+_data/
+
+# 系统文件
+Thumbs.db
+.DS_Store
+desktop.ini

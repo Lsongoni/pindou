@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<meta name="theme-color" content="#FDF3DC" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
+<meta name="apple-mobile-web-app-title" content="小豆格" />
+<meta name="format-detection" content="telephone=no" />
+<meta name="description" content="把任意图片一键转成 MARD 色号拼豆图纸：上传图片 → 自动生成 → 保存图纸，附带用色清单和购豆数量。" />
+<link rel="apple-touch-icon" href="icons/icon-180.png" />
+<link rel="icon" href="icons/icon-180.png" />
+<link rel="manifest" href="manifest.webmanifest" />
+<title>小豆格 · 拼豆图纸生成器</title>
+<link rel="stylesheet" href="src/style.css" />
+</head>
+<body>
+<div class="app">
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo-dots" aria-hidden="true">
+        <i style="--c:#F4587E"></i><i style="--c:#FFB627"></i><i style="--c:#7FD1F5"></i>
+        <i style="--c:#FFD84D"></i><i style="--c:#5FC97A"></i><i style="--c:#C084FC"></i>
+        <i style="--c:#5BC8F5"></i><i style="--c:#F472B6"></i><i style="--c:#FF8A5B"></i>
+      </div>
+      <div class="brand-text">
+        <h1>小豆格</h1>
+        <p>PIXEL BEAD STUDIO</p>
+      </div>
+    </div>
+    <button class="chip" id="helpBtn" type="button">咕嘎咕嘎</button>
+  </header>
+
+  <div class="steps" aria-hidden="true">
+    <span class="step-pill"><b>1</b>选图</span>
+    <span class="step-pill"><b>2</b>自动生成</span>
+    <span class="step-pill"><b>3</b>保存图纸</span>
+  </div>
+
+  <main>
+
+    <!-- ───────────── 1 上传图片 ───────────── -->
+    <section class="card">
+      <div class="card-head">
+        <span class="num">1</span>
+        <h2>上传图片</h2>
+      </div>
+
+      <div class="dropzone" id="dropzone">
+        <div class="dz-icon" aria-hidden="true">🖼️</div>
+        <p class="dz-title">点这里选一张图片</p>
+        <p class="dz-hint">支持 JPG / PNG / WebP / GIF</p>
+        <label class="btn btn-blue" for="fileInput">📷 选择图片</label>
+        <input id="fileInput" type="file" accept="image/*" hidden />
+        <button type="button" class="link-pink" id="sampleBtn">没有图片？用一张示例图试试 →</button>
+      </div>
+
+      <div class="thumb-row" id="thumbRow" hidden>
+        <img id="thumb" alt="已选择的图片" />
+        <div class="thumb-meta">
+          <p class="thumb-name" id="imgName">图片</p>
+          <p class="muted" id="imgSize">—</p>
+          <div class="thumb-actions">
+            <label class="btn btn-ghost small" for="fileInput">换一张</label>
+            <button class="btn btn-ghost small" id="clearBtn" type="button">清除</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────────── 2 图纸设置 ───────────── -->
+    <section class="card" id="cardSettings">
+      <div class="card-head">
+        <span class="num">2</span>
+        <h2>图纸设置</h2>
+        <span class="hint-right">不懂可直接用默认</span>
+      </div>
+
+      <div class="field">
+        <label for="paletteSel">豆子色号</label>
+        <select id="paletteSel" class="select">
+          <option value="mard221">MARD 221 色（推荐）</option>
+          <option value="mard291">MARD 291 色（完整）</option>
+        </select>
+      </div>
+      <p class="tip">MARD 是小🍠常见的 A1–M15 色号，对照买豆更方便。</p>
+
+      <div class="field">
+        <label>网格宽度（豆子列数）</label>
+        <span class="badge" id="widthVal">32</span>
+      </div>
+      <input type="range" id="widthRange" min="8" max="80" step="1" value="32" />
+      <div class="range-scale"><span>8</span><span>32</span><span>80</span></div>
+
+      <div class="field switch-row">
+        <label for="lockAspect">锁定宽高比（高度自动）</label>
+        <input type="checkbox" id="lockAspect" class="switch" checked />
+      </div>
+
+      <div id="heightBlock" hidden>
+        <div class="field">
+          <label>网格高度（豆子行数）</label>
+          <span class="badge" id="heightVal">48</span>
+        </div>
+        <input type="range" id="heightRange" min="8" max="80" step="1" value="48" />
+      </div>
+
+      <details class="more">
+        <summary>更多调节（色彩 / 抖动）</summary>
+        <div class="more-body">
+          <div class="field">
+            <label for="brightness">亮度</label>
+            <span class="badge ghost" id="brightnessVal">0</span>
+          </div>
+          <input type="range" id="brightness" min="-50" max="50" step="1" value="0" />
+
+          <div class="field">
+            <label for="contrast">对比度</label>
+            <span class="badge ghost" id="contrastVal">0</span>
+          </div>
+          <input type="range" id="contrast" min="-50" max="50" step="1" value="0" />
+
+          <div class="field">
+            <label for="saturation">饱和度</label>
+            <span class="badge ghost" id="saturationVal">0</span>
+          </div>
+          <input type="range" id="saturation" min="-50" max="50" step="1" value="0" />
+
+          <div class="field switch-row">
+            <label for="dropWhite">白底变空豆（省豆）</label>
+            <input type="checkbox" id="dropWhite" class="switch" />
+          </div>
+          <p class="tip small">接近纯白的格子留空不放豆，适合纯色背景的图，成品更干净也更省豆。</p>
+
+          <div class="field switch-row">
+            <label for="dither">混色抖动（细节更丰富）</label>
+            <input type="checkbox" id="dither" class="switch" />
+          </div>
+          <p class="tip small">抖动会用色点交错模拟过渡色，远看更真实，但用色种类会变多。</p>
+
+          <button class="link-pink" id="resetAdjBtn" type="button">恢复默认调节</button>
+        </div>
+      </details>
+    </section>
+
+    <!-- ───────────── 3 图纸结果 ───────────── -->
+    <section class="card" id="cardResult">
+      <div class="card-head">
+        <span class="num">3</span>
+        <h2>保存图纸</h2>
+      </div>
+
+      <div class="preview-toolbar">
+        <div class="seg" id="viewSeg" role="tablist">
+          <button type="button" data-view="chart" class="on">图纸</button>
+          <button type="button" data-view="bead">豆子</button>
+        </div>
+        <div class="toggles">
+          <button type="button" class="tg on" data-toggle="grid">网格</button>
+          <button type="button" class="tg on" data-toggle="codes">色号</button>
+          <button type="button" class="tg" data-toggle="ruler">标尺</button>
+        </div>
+      </div>
+
+      <div class="canvas-wrap" id="canvasWrap">
+        <canvas id="stage"></canvas>
+        <div class="stage-empty" id="stageEmpty">先选一张图片，图纸会自动出现在这里 ✨</div>
+      </div>
+
+      <div class="zoom-row">
+        <button class="btn-round" id="zoomOut" type="button" aria-label="缩小">−</button>
+        <input type="range" id="zoomRange" min="4" max="40" step="1" value="14" />
+        <button class="btn-round" id="zoomIn" type="button" aria-label="放大">+</button>
+      </div>
+
+      <div class="totals">
+        <div><b id="totalBeads">—</b><span>总豆数</span></div>
+        <div><b id="totalColors">—</b><span>用色数</span></div>
+        <div><b id="gridSize">—</b><span>网格</span></div>
+      </div>
+
+      <h3 class="legend-title">用色清单<span class="muted small" id="legendSub"></span></h3>
+      <div class="legend" id="legend">
+        <p class="legend-empty">还没有图纸</p>
+      </div>
+
+      <div class="actions">
+        <button class="btn btn-pink" id="savePng" type="button" disabled>保存图纸</button>
+        <button class="btn btn-blue" id="saveCsv" type="button" disabled>导出清单</button>
+      </div>
+    </section>
+
+    <p class="footer-note">
+      色号数据参考公开的 MARD 拼豆色卡；屏幕颜色与实物豆子存在色差，严谨对色请以手边实物色卡为准。
+    </p>
+  </main>
+</div>
+
+<!-- 生成图纸的查看层 -->
+<div class="overlay" id="sheetOverlay" hidden>
+  <div class="sheet-card">
+    <div class="sheet-head">
+      <h3>图纸已生成</h3>
+      <button class="btn-round ghost" id="sheetClose" type="button" aria-label="关闭">✕</button>
+    </div>
+    <p class="sheet-tip">iPhone：<b>长按图片</b> → 选择「存储到照片」即可</p>
+    <div class="sheet-imgwrap">
+      <img id="sheetImg" alt="拼豆图纸" />
+    </div>
+    <div class="sheet-actions">
+      <a class="btn btn-pink" id="sheetDownload" download="pindou-pattern.png">下载 PNG</a>
+      <button class="btn btn-ghost" id="sheetClose2" type="button">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 帮助层 -->
+<div class="overlay" id="helpOverlay" hidden>
+  <div class="sheet-card">
+    <div class="sheet-head">
+      <h3>怎么用？</h3>
+      <button class="btn-round ghost" id="helpClose" type="button" aria-label="关闭">✕</button>
+    </div>
+    <div class="help-body">
+      <p><b>1 选图</b>：选一张轮廓清晰的图，人像、宠物、卡通图效果最好，背景越干净越好。</p>
+      <p><b>2 调格子</b>：网格宽度 = 图纸横向有多少颗豆子。32 列适合 15×15cm 的小板，越大越精细但越费豆。</p>
+      <p><b>3 保存</b>：点「保存图纸」得到带色号、网格和用色清单的长图；点「导出清单」得到 CSV 购豆清单。</p>
+      <p class="muted small">小技巧：色差对不上时，把「饱和度」调高一点，或者改用 291 色卡，能选到更接近的颜色。</p>
+    </div>
+    <div class="sheet-actions">
+      <button class="btn btn-yellow" id="helpClose2" type="button">知道啦</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<noscript><p style="padding:24px;text-align:center">需要启用 JavaScript 才能生成图纸。</p></noscript>
+<script type="module" src="src/app.js"></script>
+</body>
+</html>

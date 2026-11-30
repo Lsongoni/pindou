@@ -1,0 +1,566 @@
+/**
+ * app.js —— 交互层
+ */
+
+import { PALETTES } from './palette.js';
+import {
+  buildPalette,
+  rasterize,
+  generatePattern,
+  DEFAULT_ADJUST,
+} from './engine.js';
+import { drawPattern, exportSheet, buildCsv, makeGeom } from './render.js';
+
+/* ─────────── 元素 ─────────── */
+const $ = (id) => document.getElementById(id);
+
+const els = {
+  fileInput: $('fileInput'),
+  dropzone: $('dropzone'),
+  sampleBtn: $('sampleBtn'),
+  thumbRow: $('thumbRow'),
+  thumb: $('thumb'),
+  imgName: $('imgName'),
+  imgSize: $('imgSize'),
+  clearBtn: $('clearBtn'),
+
+  paletteSel: $('paletteSel'),
+  widthRange: $('widthRange'),
+  widthVal: $('widthVal'),
+  lockAspect: $('lockAspect'),
+  heightBlock: $('heightBlock'),
+  heightRange: $('heightRange'),
+  heightVal: $('heightVal'),
+
+  brightness: $('brightness'),
+  brightnessVal: $('brightnessVal'),
+  contrast: $('contrast'),
+  contrastVal: $('contrastVal'),
+  saturation: $('saturation'),
+  saturationVal: $('saturationVal'),
+  dither: $('dither'),
+  dropWhite: $('dropWhite'),
+  resetAdjBtn: $('resetAdjBtn'),
+
+  stage: $('stage'),
+  stageEmpty: $('stageEmpty'),
+  canvasWrap: $('canvasWrap'),
+  viewSeg: $('viewSeg'),
+  zoomRange: $('zoomRange'),
+  zoomIn: $('zoomIn'),
+  zoomOut: $('zoomOut'),
+
+  totalBeads: $('totalBeads'),
+  totalColors: $('totalColors'),
+  gridSize: $('gridSize'),
+  legend: $('legend'),
+  legendSub: $('legendSub'),
+
+  savePng: $('savePng'),
+  saveCsv: $('saveCsv'),
+
+  sheetOverlay: $('sheetOverlay'),
+  sheetImg: $('sheetImg'),
+  sheetDownload: $('sheetDownload'),
+  sheetClose: $('sheetClose'),
+  sheetClose2: $('sheetClose2'),
+
+  helpOverlay: $('helpOverlay'),
+  helpBtn: $('helpBtn'),
+  helpClose: $('helpClose'),
+  helpClose2: $('helpClose2'),
+
+  toast: $('toast'),
+};
+
+/* ─────────── 状态 ─────────── */
+const state = {
+  img: null,
+  imageData: null,
+  pattern: null,
+  palette: null,
+  view: 'chart',
+  grid: true,
+  codes: true,
+  ruler: false,
+  zoom: 14,
+  autoFit: true,
+  renderedCell: 0,
+  aspect: 0,
+  busy: false,
+};
+
+/* ─────────── 工具 ─────────── */
+let toastTimer = null;
+function toast(msg) {
+  els.toast.textContent = msg;
+  els.toast.hidden = false;
+  requestAnimationFrame(() => els.toast.classList.add('show'));
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    els.toast.classList.remove('show');
+    setTimeout(() => (els.toast.hidden = true), 220);
+  }, 1900);
+}
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+function currentAdjust() {
+  return {
+    brightness: Number(els.brightness.value),
+    contrast: Number(els.contrast.value),
+    saturation: Number(els.saturation.value),
+  };
+}
+
+/* ─────────── 调色板 ─────────── */
+let paletteCache = new Map();
+
+function getPalette(id) {
+  if (!paletteCache.has(id)) {
+    const def = PALETTES[id] || PALETTES.mard221;
+    paletteCache.set(id, buildPalette(def.colors));
+  }
+  return paletteCache.get(id);
+}
+
+function paletteLabel() {
+  const def = PALETTES[els.paletteSel.value] || PALETTES.mard221;
+  return def.label.replace('（推荐）', '').replace('（完整版）', '');
+}
+
+/* ─────────── 图片载入 ─────────── */
+function loadImageFile(file) {
+  if (!file) return;
+  if (!/^image\//.test(file.type) && !/\.(jpe?g|png|webp|gif|bmp)$/i.test(file.name)) {
+    toast('这个文件不是图片哦');
+    return;
+  }
+
+  // 用 dataURL 而不是 objectURL：objectURL 一旦 revoke，
+  // 缩略图（以及后续可能的导出）就会变成破图。
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => setImage(img, file.name);
+    img.onerror = () => toast('图片读取失败，换一张试试');
+    img.src = reader.result;
+  };
+  reader.onerror = () => toast('图片读取失败，换一张试试');
+  reader.readAsDataURL(file);
+}
+
+function setImage(img, name) {
+  state.img = img;
+  try {
+    state.imageData = rasterize(img);
+  } catch (err) {
+    console.error(err);
+    toast('这张图片解码失败，试试 JPG 或 PNG');
+    return;
+  }
+
+  els.thumb.src = img.src;
+  els.imgName.textContent = name || '图片';
+  const iw = img.naturalWidth || img.width;
+  const ih = img.naturalHeight || img.height;
+  els.imgSize.textContent = `${iw} × ${ih} px`;
+  els.thumbRow.hidden = false;
+
+  // 记录原始比例
+  state.aspect = iw / ih;
+
+  // 锁定比例时按原图重算高度
+  syncHeightFromAspect();
+  regenerate();
+}
+
+function clearImage() {
+  state.img = null;
+  state.imageData = null;
+  state.pattern = null;
+  els.fileInput.value = '';
+  els.thumbRow.hidden = true;
+  els.stageEmpty.hidden = false;
+  els.savePng.disabled = true;
+  els.saveCsv.disabled = true;
+  els.totalBeads.textContent = '—';
+  els.totalColors.textContent = '—';
+  els.gridSize.textContent = '—';
+  els.legend.innerHTML = '<p class="legend-empty">还没有图纸</p>';
+  els.legendSub.textContent = '';
+  const ctx = els.stage.getContext('2d');
+  ctx.clearRect(0, 0, els.stage.width, els.stage.height);
+}
+
+/* ─────────── 示例图 ─────────── */
+function buildSampleImage() {
+  // 画一只像素风小猫，保证“没有图片”时也能立刻体验
+  const S = 22;
+  const cv = document.createElement('canvas');
+  cv.width = S * 12;
+  cv.height = S * 12;
+  const c = cv.getContext('2d');
+
+  c.fillStyle = '#FFF6E3';
+  c.fillRect(0, 0, cv.width, cv.height);
+
+  const px = (x, y, w, h, color) => {
+    c.fillStyle = color;
+    c.fillRect(x * S, y * S, w * S, h * S);
+  };
+
+  // 耳朵
+  px(2, 1, 2, 2, '#F6A54A');
+  px(8, 1, 2, 2, '#F6A54A');
+  // 头
+  px(2, 3, 8, 6, '#FBBE6E');
+  // 条纹
+  px(4, 3, 1, 2, '#E8913C');
+  px(7, 3, 1, 2, '#E8913C');
+  // 眼睛
+  px(4, 5, 1, 1, '#3A2E39');
+  px(7, 5, 1, 1, '#3A2E39');
+  // 鼻子
+  px(5, 6, 2, 1, '#F4587E');
+  // 腮红
+  px(3, 6, 1, 1, '#FFC2CF');
+  px(8, 6, 1, 1, '#FFC2CF');
+  // 身体
+  px(3, 9, 6, 2, '#FBBE6E');
+  px(4, 11, 4, 1, '#E8913C');
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.src = cv.toDataURL('image/png');
+  });
+}
+
+async function useSample() {
+  const img = await buildSampleImage();
+  const name = '示例：像素小猫';
+  setImage(img, name);
+  toast('已载入示例图');
+}
+
+/* ─────────── 尺寸同步 ─────────── */
+function syncHeightFromAspect() {
+  if (!state.aspect) return;
+  const cols = Number(els.widthRange.value);
+  const rows = clamp(Math.round(cols / state.aspect), 8, 80);
+  els.heightRange.value = String(rows);
+  els.heightVal.textContent = String(rows);
+}
+
+function currentSize() {
+  const cols = Number(els.widthRange.value);
+  const rows = els.lockAspect.checked
+    ? state.aspect
+      ? clamp(Math.round(cols / state.aspect), 8, 80)
+      : Number(els.heightRange.value)
+    : Number(els.heightRange.value);
+  return { cols, rows };
+}
+
+/* ─────────── 生成 ─────────── */
+let rafPending = null;
+function scheduleRegenerate() {
+  if (rafPending) cancelAnimationFrame(rafPending);
+  rafPending = requestAnimationFrame(() => {
+    rafPending = null;
+    regenerate();
+  });
+}
+
+function regenerate() {
+  if (!state.imageData) return;
+
+  const { cols, rows } = currentSize();
+  const palette = getPalette(els.paletteSel.value);
+
+  const t0 = performance.now();
+  const pattern = generatePattern({
+    imageData: state.imageData,
+    cols,
+    rows,
+    palette,
+    adjust: currentAdjust(),
+    dither: els.dither.checked,
+    dropWhite: els.dropWhite.checked,
+  });
+  const ms = Math.round(performance.now() - t0);
+  state.lastMs = ms;
+
+  state.pattern = pattern;
+  state.palette = palette;
+
+  els.stageEmpty.hidden = true;
+  els.savePng.disabled = false;
+  els.saveCsv.disabled = false;
+
+  els.totalBeads.textContent = pattern.total.toLocaleString();
+  els.totalColors.textContent = String(pattern.usedColors.length);
+  els.gridSize.textContent = `${cols}×${rows}`;
+
+  renderLegend(pattern);
+  paint();
+}
+
+/* ─────────── 画布 ─────────── */
+function paint() {
+  if (!state.pattern) return;
+
+  const { cols, rows } = state.pattern;
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+
+  // 可用宽度：卡片内宽减去内边距与画布边框
+  const avail = Math.max(160, els.canvasWrap.clientWidth - 22);
+  // 手机上默认按宽度自适应，用户手动缩放后以缩放手感为准
+  let cell = state.zoom;
+  if (state.autoFit) {
+    const rulerW = state.ruler ? Math.max(18, 0) : 0;
+    cell = Math.floor((avail - rulerW - 6) / cols);
+    cell = clamp(cell, 3, 40);
+  }
+
+  const geom = makeGeom(cols, rows, cell, { ruler: state.ruler });
+
+  const cv = els.stage;
+  cv.width = Math.round(geom.width * dpr);
+  cv.height = Math.round(geom.height * dpr);
+  cv.style.width = geom.width + 'px';
+  cv.style.height = geom.height + 'px';
+
+  const ctx = cv.getContext('2d');
+  drawPattern(ctx, state.pattern, state.palette, {
+    cell,
+    view: state.view,
+    grid: state.grid,
+    codes: state.codes && cell >= 10,
+    ruler: state.ruler,
+    dpr,
+    background: '#ffffff',
+    border: 2,
+  });
+
+  state.renderedCell = cell;
+}
+
+/* ─────────── 图例 ─────────── */
+function renderLegend(pattern) {
+  const used = pattern.usedColors;
+  els.legendSub.textContent = used.length ? `　共 ${used.length} 色 / ${pattern.total} 颗` : '';
+
+  if (!used.length) {
+    els.legend.innerHTML = '<p class="legend-empty">这张图没有匹配到豆子</p>';
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  for (const c of used) {
+    const div = document.createElement('div');
+    div.className = 'legend-item';
+
+    const sw = document.createElement('span');
+    sw.className = 'swatch';
+    sw.style.background = c.hex;
+
+    const code = document.createElement('span');
+    code.className = 'code';
+    code.textContent = c.code;
+
+    const cnt = document.createElement('span');
+    cnt.className = 'count';
+    cnt.textContent = `${c.count}`;
+
+    div.append(sw, code, cnt);
+    frag.appendChild(div);
+  }
+  els.legend.replaceChildren(frag);
+}
+
+/* ─────────── 事件：上传 ─────────── */
+els.fileInput.addEventListener('change', (e) => {
+  const f = e.target.files && e.target.files[0];
+  loadImageFile(f);
+});
+
+// 拖拽
+['dragenter', 'dragover'].forEach((ev) =>
+  els.dropzone.addEventListener(ev, (e) => {
+    e.preventDefault();
+    els.dropzone.classList.add('drag');
+  })
+);
+['dragleave', 'drop'].forEach((ev) =>
+  els.dropzone.addEventListener(ev, (e) => {
+    e.preventDefault();
+    els.dropzone.classList.remove('drag');
+  })
+);
+els.dropzone.addEventListener('drop', (e) => {
+  const f = e.dataTransfer?.files?.[0];
+  if (f) loadImageFile(f);
+});
+
+els.sampleBtn.addEventListener('click', () => useSample());
+els.clearBtn.addEventListener('click', () => clearImage());
+
+/* ─────────── 事件：设置 ─────────── */
+els.widthRange.addEventListener('input', () => {
+  els.widthVal.textContent = els.widthRange.value;
+  if (els.lockAspect.checked) syncHeightFromAspect();
+  scheduleRegenerate();
+});
+
+els.heightRange.addEventListener('input', () => {
+  els.heightVal.textContent = els.heightRange.value;
+  scheduleRegenerate();
+});
+
+els.lockAspect.addEventListener('change', () => {
+  els.heightBlock.hidden = els.lockAspect.checked;
+  if (els.lockAspect.checked) syncHeightFromAspect();
+  scheduleRegenerate();
+});
+
+els.paletteSel.addEventListener('change', () => scheduleRegenerate());
+
+[['brightness', 'brightnessVal'], ['contrast', 'contrastVal'], ['saturation', 'saturationVal']].forEach(
+  ([id, outId]) => {
+    els[id].addEventListener('input', () => {
+      els[outId].textContent = els[id].value;
+      scheduleRegenerate();
+    });
+  }
+);
+
+els.dither.addEventListener('change', () => scheduleRegenerate());
+els.dropWhite.addEventListener('change', () => scheduleRegenerate());
+
+els.resetAdjBtn.addEventListener('click', () => {
+  for (const k of ['brightness', 'contrast', 'saturation']) {
+    els[k].value = '0';
+    els[k + 'Val'].textContent = '0';
+  }
+  els.dither.checked = false;
+  els.dropWhite.checked = false;
+  scheduleRegenerate();
+  toast('已恢复默认');
+});
+
+/* ─────────── 事件：视图 ─────────── */
+els.viewSeg.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-view]');
+  if (!btn) return;
+  state.view = btn.dataset.view;
+  [...els.viewSeg.children].forEach((b) => b.classList.toggle('on', b === btn));
+  paint();
+});
+
+document.querySelectorAll('.tg[data-toggle]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const key = btn.dataset.toggle;
+    state[key] = !state[key];
+    btn.classList.toggle('on', state[key]);
+    paint();
+  });
+});
+
+els.zoomRange.addEventListener('input', () => {
+  state.autoFit = false;
+  state.zoom = Number(els.zoomRange.value);
+  paint();
+});
+els.zoomIn.addEventListener('click', () => {
+  state.autoFit = false;
+  state.zoom = (state.renderedCell || state.zoom) + 3;
+  state.zoom = clamp(state.zoom, 4, 40);
+  els.zoomRange.value = String(state.zoom);
+  paint();
+});
+els.zoomOut.addEventListener('click', () => {
+  state.autoFit = false;
+  state.zoom = (state.renderedCell || state.zoom) - 3;
+  state.zoom = clamp(state.zoom, 4, 40);
+  els.zoomRange.value = String(state.zoom);
+  paint();
+});
+
+// 转屏 / 尺寸变化后重新自适应
+let resizeTimer = null;
+window.addEventListener('resize', () => {
+  if (!state.pattern) return;
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (state.autoFit) paint();
+  }, 180);
+});
+
+/* ─────────── 事件：导出 ─────────── */
+els.savePng.addEventListener('click', () => {
+  if (!state.pattern) return;
+  try {
+    const { dataUrl } = exportSheet(state.pattern, state.palette, {
+      paletteLabel: paletteLabel(),
+    });
+    els.sheetImg.src = dataUrl;
+    els.sheetDownload.href = dataUrl;
+    els.sheetOverlay.hidden = false;
+  } catch (err) {
+    console.error(err);
+    toast('生成长图失败：图片可能太大，把网格调小一点再试');
+  }
+});
+
+els.saveCsv.addEventListener('click', () => {
+  if (!state.pattern) return;
+  const csv = buildCsv(state.pattern, state.palette, { paletteLabel: paletteLabel() });
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `拼豆清单-${state.pattern.cols}x${state.pattern.rows}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 3000);
+  toast('清单已导出');
+});
+
+function closeSheet() {
+  els.sheetOverlay.hidden = true;
+  els.sheetImg.removeAttribute('src');
+}
+els.sheetClose.addEventListener('click', closeSheet);
+els.sheetClose2.addEventListener('click', closeSheet);
+els.sheetOverlay.addEventListener('click', (e) => {
+  if (e.target === els.sheetOverlay) closeSheet();
+});
+
+/* ─────────── 事件：帮助 ─────────── */
+function openHelp() {
+  els.helpOverlay.hidden = false;
+}
+function closeHelp() {
+  els.helpOverlay.hidden = true;
+}
+els.helpBtn.addEventListener('click', openHelp);
+els.helpClose.addEventListener('click', closeHelp);
+els.helpClose2.addEventListener('click', closeHelp);
+els.helpOverlay.addEventListener('click', (e) => {
+  if (e.target === els.helpOverlay) closeHelp();
+});
+
+/* ─────────── 初始化 ─────────── */
+function init() {
+  els.heightBlock.hidden = true;
+  els.widthVal.textContent = els.widthRange.value;
+  els.heightVal.textContent = els.heightRange.value;
+  state.zoom = Number(els.zoomRange.value);
+  // 预热 221 色板，避免首次点击卡顿
+  getPalette('mard221');
+}
+
+init();
