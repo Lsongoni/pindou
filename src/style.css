@@ -736,9 +736,12 @@ input[type="range"]::-moz-range-thumb {
   display: block;
   image-rendering: pixelated;
   border-radius: 6px;
+  /* 交给 JS 处理指针：移动工具拖动查看，画笔等工具绘制 */
   touch-action: none;
   transform-origin: 0 0;
+  cursor: grab;
 }
+#editCanvas:active { cursor: grabbing; }
 
 /* 底部调色条 */
 .palette-bar {

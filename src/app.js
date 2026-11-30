@@ -778,7 +778,7 @@ function mirrorHorizontal() {
  */
 const edit = {
   active: false,
-  tool: 'brush', // brush | fill | eraser | picker
+  tool: 'move', // move | brush | fill | eraser | picker
   colorIndex: -1,
   zoom: 1, // 相对基准的倍数
   baseCell: 20,
@@ -788,6 +788,8 @@ const edit = {
   redo: [],
   painting: false,
   lastCell: null,
+  // 拖动查看时的起点记录
+  panStart: null,
 };
 
 const EDIT_UNDO_LIMIT = 50;
@@ -796,11 +798,12 @@ function enterEditMode() {
   if (!state.pattern) return;
 
   edit.active = true;
-  edit.tool = 'brush';
+  edit.tool = 'move';
   edit.undo = [];
   edit.redo = [];
   edit.painting = false;
   edit.lastCell = null;
+  edit.panStart = null;
   edit.canvasW = 0;
 
   // 默认选中当前用量最多的颜色作为画笔色
@@ -1045,6 +1048,20 @@ let editPointerDown = false;
 
 els.editCanvas.addEventListener('pointerdown', (e) => {
   if (!edit.active) return;
+
+  // 移动工具：不碰图纸，只负责拖动画布查看
+  if (edit.tool === 'move') {
+    e.preventDefault();
+    editPointerDown = true;
+    edit.panStart = {
+      x: e.clientX,
+      y: e.clientY,
+      left: els.editCanvasWrap.scrollLeft,
+      top: els.editCanvasWrap.scrollTop,
+    };
+    return;
+  }
+
   const c = cellFromEvent(e);
   if (!c) return;
 
@@ -1079,6 +1096,18 @@ els.editCanvas.addEventListener('pointerdown', (e) => {
 
 els.editCanvas.addEventListener('pointermove', (e) => {
   if (!editPointerDown || !edit.active) return;
+
+  // 移动工具：按手指位移滚动容器
+  if (edit.tool === 'move') {
+    if (!edit.panStart) return;
+    e.preventDefault();
+    const dx = e.clientX - edit.panStart.x;
+    const dy = e.clientY - edit.panStart.y;
+    els.editCanvasWrap.scrollLeft = edit.panStart.left - dx;
+    els.editCanvasWrap.scrollTop = edit.panStart.top - dy;
+    return;
+  }
+
   if (edit.tool !== 'brush' && edit.tool !== 'eraser') return;
 
   const c = cellFromEvent(e);
@@ -1093,6 +1122,7 @@ els.editCanvas.addEventListener('pointermove', (e) => {
   els.editCanvas.addEventListener(ev, () => {
     editPointerDown = false;
     edit.lastCell = null;
+    edit.panStart = null;
   })
 );
 
@@ -1102,7 +1132,8 @@ function syncToolButtons() {
     b.classList.toggle('on', b.dataset.tool === edit.tool);
   });
   const hints = {
-    brush: '按住图纸拖动查看 · 改色请切回画笔',
+    move: '拖动可以查看图纸，不会改到格子',
+    brush: '按住拖动即可改色，画笔色见下方',
     fill: '点一片区域，整片换成当前颜色',
     eraser: '涂抹可以擦掉格子，露出底板',
     picker: '点一个格子吸取它的色号',
