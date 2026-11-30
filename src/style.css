@@ -319,6 +319,9 @@ body {
   font-variant-numeric: tabular-nums;
 }
 .badge.ghost { background: var(--blue-soft); min-width: 40px; font-size: 13px; padding: 3px 10px; }
+.badge.pink { background: var(--pink); color: #fff; }
+
+.color-count-row { margin-top: 18px; border-top: 2px dotted #e3d7c6; padding-top: 14px; }
 
 /* ───────── 滑块 ───────── */
 input[type="range"] {

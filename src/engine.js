@@ -417,7 +417,95 @@ export function generatePattern(opts) {
   return summarize(grid, cols, rows, palette);
 }
 
-/** 统计用色与数量 */
+/**
+ * 把配色结果限制到 ≤ maxColors 种。
+ *
+ * 策略：反复找「用量最少」的颜色，把它并入色差最小的邻居。
+ * 全程在 Lab 空间用 CIEDE2000 判断，保证合并后视觉差异最小。
+ *
+ * @returns {{grid: Int16Array, palette: Array}} 可能带重映射后的调色板
+ */
+export function limitColors(pattern, palette, maxColors) {
+  const { grid, cols, rows } = pattern;
+
+  if (!maxColors || pattern.usedColors.length <= maxColors) {
+    return { grid, palette, changed: false };
+  }
+
+  // 当前在用颜色的索引与数量
+  const countMap = new Map(pattern.counts);
+
+  // 合并目标：把 srcIndex 全部改写成 dstIndex
+  const remap = new Map();
+  const resolve = (i) => {
+    let cur = i;
+    while (remap.has(cur)) cur = remap.get(cur);
+    return cur;
+  };
+
+  // 每轮合并一个最少用的颜色，用最小堆太麻烦；色数最多 291，直接线性扫足够
+  while (countMap.size > maxColors) {
+    // 找用量最少的
+    let victim = -1;
+    let victimCount = Infinity;
+    for (const [idx, c] of countMap) {
+      if (c < victimCount || (c === victimCount && idx > victim)) {
+        victimCount = c;
+        victim = idx;
+      }
+    }
+    if (victim < 0) break;
+
+    // 在剩余颜色里找色差最小的邻居
+    const vLab = palette[victim].lab;
+    let best = -1;
+    let bestD = Infinity;
+    for (const idx of countMap.keys()) {
+      if (idx === victim) continue;
+      const d = ciede2000(vLab, palette[idx].lab);
+      if (d < bestD) {
+        bestD = d;
+        best = idx;
+      }
+    }
+    if (best < 0) break;
+
+    // 执行合并
+    remap.set(victim, best);
+    countMap.set(best, countMap.get(best) + victimCount);
+    countMap.delete(victim);
+
+    // 把已经指向 victim 的也一并转过去
+    for (const [from, to] of remap) {
+      if (to === victim) remap.set(from, best);
+    }
+  }
+
+  // 重写网格
+  const out = new Int16Array(grid.length);
+  for (let i = 0; i < grid.length; i++) {
+    const g = grid[i];
+    out[i] = g < 0 ? -1 : resolve(g);
+  }
+
+  return { grid: out, palette, remapped: remap, changed: true };
+}
+
+/**
+ * 生成 + 限色 一步到位
+ */
+export function generateWithColorLimit(opts) {
+  const palette = opts.palette;
+  const pattern = generatePattern(opts);
+
+  if (!opts.maxColors || pattern.usedColors.length <= opts.maxColors) {
+    return pattern;
+  }
+
+  const limited = limitColors(pattern, palette, opts.maxColors);
+  return summarize(limited.grid, pattern.cols, pattern.rows, palette);
+}
+
 export function summarize(grid, cols, rows, palette) {
   const counts = new Map();
   let total = 0;

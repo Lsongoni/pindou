@@ -91,8 +91,8 @@
         <label>网格宽度（豆子列数）</label>
         <span class="badge" id="widthVal">32</span>
       </div>
-      <input type="range" id="widthRange" min="8" max="80" step="1" value="32" />
-      <div class="range-scale"><span>8</span><span>32</span><span>80</span></div>
+      <input type="range" id="widthRange" min="8" max="120" step="1" value="32" />
+      <div class="range-scale"><span>8</span><span>32</span><span>120</span></div>
 
       <div class="field switch-row">
         <label for="lockAspect">锁定宽高比（高度自动）</label>
@@ -104,8 +104,17 @@
           <label>网格高度（豆子行数）</label>
           <span class="badge" id="heightVal">48</span>
         </div>
-        <input type="range" id="heightRange" min="8" max="80" step="1" value="48" />
+        <input type="range" id="heightRange" min="8" max="120" step="1" value="48" />
+        <div class="range-scale"><span>8</span><span>48</span><span>120</span></div>
       </div>
+
+      <div class="field color-count-row">
+        <label for="colorRange">颜色数量</label>
+        <span class="badge pink" id="colorVal">18</span>
+      </div>
+      <input type="range" id="colorRange" min="2" max="64" step="1" value="18" />
+      <div class="range-scale"><span>2</span><span>18</span><span>64</span></div>
+      <p class="tip small" id="colorTip">用到的豆子颜色上限，调小更省事、调大更还原。手动调一次后就固定，不再自动变。</p>
 
       <details class="more">
         <summary>更多调节（色彩 / 抖动）</summary>

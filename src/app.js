@@ -6,7 +6,8 @@ import { PALETTES } from './palette.js';
 import {
   buildPalette,
   rasterize,
-  generatePattern,
+  generateWithColorLimit,
+  summarize,
   DEFAULT_ADJUST,
 } from './engine.js';
 import { drawPattern, exportSheet, buildCsv, makeGeom } from './render.js';
@@ -31,6 +32,8 @@ const els = {
   heightBlock: $('heightBlock'),
   heightRange: $('heightRange'),
   heightVal: $('heightVal'),
+  colorRange: $('colorRange'),
+  colorVal: $('colorVal'),
 
   brightness: $('brightness'),
   brightnessVal: $('brightnessVal'),
@@ -87,6 +90,7 @@ const state = {
   autoFit: true,
   renderedCell: 0,
   aspect: 0,
+  colorTouched: false,
   busy: false,
 };
 
@@ -248,7 +252,7 @@ async function useSample() {
 function syncHeightFromAspect() {
   if (!state.aspect) return;
   const cols = Number(els.widthRange.value);
-  const rows = clamp(Math.round(cols / state.aspect), 8, 80);
+  const rows = clamp(Math.round(cols / state.aspect), 8, 120);
   els.heightRange.value = String(rows);
   els.heightVal.textContent = String(rows);
 }
@@ -257,7 +261,7 @@ function currentSize() {
   const cols = Number(els.widthRange.value);
   const rows = els.lockAspect.checked
     ? state.aspect
-      ? clamp(Math.round(cols / state.aspect), 8, 80)
+      ? clamp(Math.round(cols / state.aspect), 8, 120)
       : Number(els.heightRange.value)
     : Number(els.heightRange.value);
   return { cols, rows };
@@ -280,7 +284,7 @@ function regenerate() {
   const palette = getPalette(els.paletteSel.value);
 
   const t0 = performance.now();
-  const pattern = generatePattern({
+  const pattern = generateWithColorLimit({
     imageData: state.imageData,
     cols,
     rows,
@@ -288,9 +292,18 @@ function regenerate() {
     adjust: currentAdjust(),
     dither: els.dither.checked,
     dropWhite: els.dropWhite.checked,
+    maxColors: Number(els.colorRange.value),
   });
   const ms = Math.round(performance.now() - t0);
   state.lastMs = ms;
+
+  // 第一次出图时，如果自然色数不足默认值，就把滑块降下来，
+  // 免得用户看到「设置 18 色 / 实际 9 色」对不上。
+  if (!state.colorTouched && pattern.usedColors.length < Number(els.colorRange.value)) {
+    const v = clamp(pattern.usedColors.length, 2, 64);
+    els.colorRange.value = String(v);
+    els.colorVal.textContent = String(v);
+  }
 
   state.pattern = pattern;
   state.palette = palette;
@@ -427,6 +440,12 @@ els.lockAspect.addEventListener('change', () => {
 
 els.paletteSel.addEventListener('change', () => scheduleRegenerate());
 
+els.colorRange.addEventListener('input', () => {
+  state.colorTouched = true;
+  els.colorVal.textContent = els.colorRange.value;
+  scheduleRegenerate();
+});
+
 [['brightness', 'brightnessVal'], ['contrast', 'contrastVal'], ['saturation', 'saturationVal']].forEach(
   ([id, outId]) => {
     els[id].addEventListener('input', () => {
@@ -558,6 +577,7 @@ function init() {
   els.heightBlock.hidden = true;
   els.widthVal.textContent = els.widthRange.value;
   els.heightVal.textContent = els.heightRange.value;
+  els.colorVal.textContent = els.colorRange.value;
   state.zoom = Number(els.zoomRange.value);
   // 预热 221 色板，避免首次点击卡顿
   getPalette('mard221');
