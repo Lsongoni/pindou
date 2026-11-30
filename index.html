@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
@@ -119,12 +119,13 @@
       </div>
 
       <div class="field color-count-row">
-        <label for="colorRange">颜色数量</label>
+        <label for="colorRange">颜色数量上限</label>
         <span class="badge pink" id="colorVal">18</span>
       </div>
       <input type="range" id="colorRange" min="2" max="64" step="1" value="18" />
       <div class="range-scale"><span data-at="2">2</span><span data-at="33">33</span><span data-at="64">64</span></div>
-      <p class="tip small" id="colorTip">用到的豆子颜色上限，调小更省事、调大更还原。手动调一次后就固定，不再自动变。</p>
+      <p class="tip small" id="colorTip">最多用多少种豆子。图片本身用不到这么多时会自动少于上限，不会硬凑。</p>
+      <p class="color-hint" id="colorHint" hidden></p>
 
       <details class="more">
         <summary>更多调节（色彩 / 抖动）</summary>

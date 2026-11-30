@@ -421,6 +421,16 @@ input[type="range"]::-moz-range-thumb {
 }
 .warn b { color: #c2410c; }
 
+/* 颜色上限 vs 实际用色 */
+.color-hint {
+  margin: 8px 0 0;
+  padding: 0 2px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #2f7a4f;
+}
+.color-hint[hidden] { display: none; }
+
 /* 小号分段控件 */
 .seg-sm { margin-bottom: 10px; }
 .seg-sm button { padding: 6px 14px; font-size: 12px; }

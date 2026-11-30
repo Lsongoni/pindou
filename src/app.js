@@ -34,6 +34,7 @@ const els = {
   heightVal: $('heightVal'),
   colorRange: $('colorRange'),
   colorVal: $('colorVal'),
+  colorHint: $('colorHint'),
   widthPresets: $('widthPresets'),
   widthWarn: $('widthWarn'),
   heightWarn: $('heightWarn'),
@@ -94,7 +95,6 @@ const state = {
   autoFit: true,
   renderedCell: 0,
   aspect: 0,
-  colorTouched: false,
   legendSort: 'count',
   busy: false,
 };
@@ -381,17 +381,9 @@ function regenerate() {
   const ms = Math.round(performance.now() - t0);
   state.lastMs = ms;
 
-  // 第一次出图时，如果这张图本来就用不到这么多颜色，
-  // 把滑块降到真实值，免得显示「设置 18 色 / 实际 7 色」对不上。
-  // 注意：只降一次，且必须用新上限重新生成一次，
-  // 否则网格里还是按旧上限合并过的结果，和显示的数字对不上。
-  const wantColors = Number(els.colorRange.value);
-  if (!state.colorTouched && pattern.usedColors.length < wantColors) {
-    const v = clamp(pattern.usedColors.length, 2, 64);
-    els.colorRange.value = String(v);
-    els.colorVal.textContent = String(v);
-    // 上限变小不影响已有结果（本来就更少），无需重算
-  }
+  // 注意：颜色数量是「上限」，不是「必须用满」。
+  // 图片本身用不到这么多色时，实际色数可以更少（比如设 18 只用了 7 色），
+  // 所以绝不能去改滑块上的数字——那会让人误以为设置被覆盖了。
 
   state.pattern = pattern;
   state.palette = palette;
@@ -404,8 +396,29 @@ function regenerate() {
   els.totalColors.textContent = String(pattern.usedColors.length);
   els.gridSize.textContent = `${cols}×${rows}`;
 
+  updateColorHint(pattern, Number(els.colorRange.value));
+
   renderLegend(pattern);
   paint();
+}
+
+/**
+ * 更新颜色数量下方的说明。
+ * 明确告诉用户「上限」和「实际」的关系，而不是让两个数字看起来矛盾。
+ */
+function updateColorHint(pattern, limit) {
+  const actual = pattern.usedColors.length;
+  if (!els.colorHint) return;
+
+  if (actual < limit) {
+    els.colorHint.textContent = `这张图只用到 ${actual} 色（上限 ${limit} 色，够用即可）。`;
+    els.colorHint.hidden = false;
+  } else if (actual === limit && limit > 2) {
+    els.colorHint.textContent = `已用满 ${limit} 色上限，调大可以更还原。`;
+    els.colorHint.hidden = false;
+  } else {
+    els.colorHint.hidden = true;
+  }
 }
 
 /* ─────────── 画布 ─────────── */
@@ -581,7 +594,6 @@ els.sortSeg.addEventListener('click', (e) => {
 });
 
 els.colorRange.addEventListener('input', () => {
-  state.colorTouched = true;
   els.colorVal.textContent = els.colorRange.value;
   scheduleRegenerate();
 });
