@@ -590,21 +590,6 @@ input[type="range"]::-moz-range-thumb {
   font-weight: 900;
   color: var(--ink);
 }
-.picker-swatch .chip-count {
-  font-size: 10px;
-  font-weight: 700;
-  color: var(--ink-soft);
-  white-space: nowrap;
-}
-/* 合并候选：显示颗数，网格更宽一些 */
-.picker-swatch.merge-candidate {
-  padding: 8px 4px;
-  gap: 3px;
-}
-.picker-swatch.merge-candidate .chip-color {
-  width: 40px;
-  height: 40px;
-}
 .picker-swatch.current {
   background: var(--yellow-soft);
   border-color: var(--pink);
@@ -615,18 +600,6 @@ input[type="range"]::-moz-range-thumb {
   color: var(--ink-soft);
   font-size: 13px;
   padding: 24px 0;
-}
-
-/* 合并列表里「选中的颜色」与「其余色卡」之间的分隔 */
-.picker-sep {
-  grid-column: 1 / -1;
-  font-size: 11.5px;
-  font-weight: 700;
-  color: var(--ink-soft);
-  text-align: center;
-  padding: 8px 0 4px;
-  border-top: 2px dotted #e3d7c6;
-  margin-top: 6px;
 }
 
 /* 小号分段控件 */
@@ -910,24 +883,32 @@ input[type="checkbox"].switch:checked::after { left: 27px; }
 }
 
 /* ───────── 撤销 / 重做 图标按钮 ───────── */
-.undo-bar {
+/* 与排序切换同一行：左边排序，右边撤销/重做 */
+.legend-toolbar {
   display: flex;
-  gap: 8px;
-  justify-content: flex-end;
-  margin: 16px 0 10px;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.legend-toolbar .seg-sm { margin-bottom: 0; }
+
+.undo-group {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
 }
 .icon-btn {
-  width: 44px;
-  height: 44px;
+  width: 36px;
+  height: 36px;
   flex: none;
   display: grid;
   place-items: center;
   padding: 0;
-  border: 2.5px solid var(--ink);
-  border-radius: 12px;
+  border: 2px solid var(--ink);
+  border-radius: 10px;
   background: var(--white);
   color: var(--ink);
-  box-shadow: var(--shadow-sm);
+  box-shadow: 0 2px 0 var(--ink);
   cursor: pointer;
   transition: transform .08s, box-shadow .08s, opacity .15s;
 }
@@ -936,14 +917,14 @@ input[type="checkbox"].switch:checked::after { left: 27px; }
   box-shadow: none;
 }
 .icon-btn:disabled {
-  opacity: .35;
+  opacity: .3;
   box-shadow: none;
   cursor: not-allowed;
 }
 .icon-btn svg { display: block; }
 
 /* ───────── 动作按钮 ───────── */
-.actions { display: flex; gap: 10px; margin-top: 6px; }
+.actions { display: flex; gap: 10px; margin-top: 16px; }
 .actions .btn { flex: 1; padding: 14px 10px; font-size: 16px; }
 
 .footer-note {

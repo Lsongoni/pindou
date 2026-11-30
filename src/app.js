@@ -1,4 +1,4 @@
-﻿/**
+/**
  * app.js —— 交互层
  */
 
@@ -70,7 +70,6 @@ const els = {
   mergeBar: $('mergeBar'),
   mergeCount: $('mergeCount'),
   mergeClear: $('mergeClear'),
-  mergeBtn: $('mergeBtn'),
   recolorBtn: $('recolorBtn'),
   pickerOverlay: $('pickerOverlay'),
   pickerTitle: $('pickerTitle'),
@@ -116,7 +115,6 @@ const state = {
   selected: new Set(),
   undoStack: [],
   redoStack: [],
-  mergeCandidates: [],
   busy: false,
 };
 
@@ -586,18 +584,13 @@ function renderLegend(pattern) {
   syncMergeBar();
 }
 
-/* ─────────── 选色 / 合并 / 换色 ─────────── */
+/* ─────────── 选色 / 换色 ─────────── */
 
 function syncMergeBar() {
   const n = state.selected.size;
   els.mergeBar.hidden = n === 0;
   els.mergeCount.textContent = String(n);
-  // 合并至少要 2 色；换色 1 色即可
-  els.mergeBtn.disabled = n < 2;
   els.recolorBtn.disabled = n < 1;
-
-  const merged = state.selected.size;
-  els.mergeBtn.textContent = merged >= 2 ? `合并成 1 色` : '合并';
 }
 
 /** 切换某个色号的选中状态 */
@@ -617,116 +610,8 @@ function clearSelection() {
 }
 
 /**
- * 合并：让用户在「整个色卡」里指定并成哪一个颜色。
- *
- * 不只限于选中的那几个——用户可能想把 A/B/C 三色并成一个色卡里
- * 本来没出现过的 D，这在调配备货时很常见。
- */
-function mergeSelected() {
-  if (!state.pattern || state.selected.size < 2) return;
-
-  const used = state.pattern.usedColors;
-  const picked = used.filter((c) => state.selected.has(c.index));
-  if (picked.length < 2) return;
-
-  openMergePicker(picked);
-}
-
-/**
- * 合并目标选择层：全部色卡可选，并优先展示当前选中的几个作为快捷项。
- */
-function openMergePicker(picked) {
-  state.mergeCandidates = picked;
-  state.pickerMode = 'merge';
-
-  els.pickerTitle.textContent = '合并成哪一个？';
-  els.pickerHint.textContent = `选中的 ${picked.length} 个颜色会全部变成你点的那个，可以选色卡里的任意色号。`;
-
-  els.pickerSearch.hidden = false;
-  els.pickerSearch.value = '';
-  els.pickerSearch.placeholder = '搜索色号，如 A18';
-  renderMergeGrid('');
-  els.pickerOverlay.hidden = false;
-  requestAnimationFrame(() => els.pickerSearch.focus());
-}
-
-/**
- * 渲染合并候选：顶部先放选中的几个（带颗数，方便直接点），
- * 下面接色卡全部颜色。
- */
-function renderMergeGrid(filter) {
-  const kw = filter.trim().toUpperCase();
-  const frag = document.createDocumentFragment();
-  let shown = 0;
-
-  const makeItem = (c, isPicked) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'picker-swatch' + (isPicked ? ' merge-candidate' : '');
-    btn.dataset.index = String(c.index);
-
-    const chip = document.createElement('span');
-    chip.className = 'chip-color';
-    chip.style.background = c.hex;
-
-    const label = document.createElement('span');
-    label.className = 'chip-code';
-    label.textContent = c.code;
-
-    btn.append(chip, label);
-
-    if (isPicked) {
-      const cnt = document.createElement('span');
-      cnt.className = 'chip-count';
-      cnt.textContent = `${c.count} 颗`;
-      btn.append(cnt);
-    }
-    return btn;
-  };
-
-  // 1) 选中的几个置顶
-  if (!kw) {
-    const pickedSet = new Set(state.mergeCandidates.map((c) => c.index));
-    for (const c of state.mergeCandidates) {
-      frag.appendChild(makeItem(c, true));
-      shown++;
-    }
-    // 分隔条
-    if (state.mergeCandidates.length) {
-      const sep = document.createElement('div');
-      sep.className = 'picker-sep';
-      sep.textContent = '或选色卡里的其他颜色';
-      frag.appendChild(sep);
-    }
-    // 2) 其余色卡颜色
-    for (let i = 0; i < state.palette.length; i++) {
-      if (pickedSet.has(i)) continue;
-      const c = state.palette[i];
-      frag.appendChild(makeItem(c, false));
-      shown++;
-    }
-  } else {
-    // 搜索时只按色号过滤整张色卡
-    for (let i = 0; i < state.palette.length; i++) {
-      const c = state.palette[i];
-      if (!c.code.toUpperCase().includes(kw)) continue;
-      frag.appendChild(makeItem(c, false));
-      shown++;
-    }
-  }
-
-  if (!shown) {
-    const p = document.createElement('p');
-    p.className = 'picker-empty';
-    p.textContent = '没找到这个色号';
-    frag.appendChild(p);
-  }
-
-  els.pickerGrid.replaceChildren(frag);
-}
-
-/**
  * 把选中的颜色全部换成指定色号。
+ * 选多个色再选一个目标色，效果就是「合并」——所以不再单独提供合并按钮。
  */
 function recolorSelected(newIndex) {
   if (!state.pattern || !state.selected.size) return;
@@ -1017,7 +902,6 @@ els.legend.addEventListener('click', (e) => {
 });
 
 els.mergeClear.addEventListener('click', clearSelection);
-els.mergeBtn.addEventListener('click', mergeSelected);
 els.recolorBtn.addEventListener('click', openPicker);
 els.undoBtn.addEventListener('click', undo);
 els.redoBtn.addEventListener('click', redo);
@@ -1026,7 +910,6 @@ els.redoBtn.addEventListener('click', redo);
 function openPicker() {
   if (!state.palette || !state.selected.size) return;
 
-  state.pickerMode = 'recolor';
   els.pickerSearch.hidden = false;
 
   const n = state.selected.size;
@@ -1084,35 +967,20 @@ function renderPickerGrid(filter) {
 }
 
 els.pickerSearch.addEventListener('input', () => {
-  if (state.pickerMode === 'merge') renderMergeGrid(els.pickerSearch.value);
-  else renderPickerGrid(els.pickerSearch.value);
+  renderPickerGrid(els.pickerSearch.value);
 });
 
 els.pickerGrid.addEventListener('click', (e) => {
   const btn = e.target.closest('.picker-swatch');
   if (!btn) return;
   const idx = Number(btn.dataset.index);
-  const mode = state.pickerMode;
-  const fromList = mode === 'merge' ? state.mergeCandidates.map((c) => c.index) : null;
   closePicker();
-
-  if (mode === 'merge') {
-    // 合并：用户点谁就并成谁，可以是任意色号（包括原本没在图里的）
-    const target = state.palette[idx];
-    if (!target || !fromList) return;
-    remapIndexes(fromList, idx, `已合并 ${fromList.length} 色 → ${target.code}`);
-  } else {
-    recolorSelected(idx);
-  }
+  recolorSelected(idx);
 });
 
 function closePicker() {
   els.pickerOverlay.hidden = true;
   els.pickerGrid.replaceChildren();
-  els.pickerSearch.hidden = false;
-  els.pickerSearch.placeholder = '搜索色号，如 A18';
-  state.pickerMode = 'recolor';
-  state.mergeCandidates = [];
 }
 els.pickerClose.addEventListener('click', closePicker);
 els.pickerCancel.addEventListener('click', closePicker);
