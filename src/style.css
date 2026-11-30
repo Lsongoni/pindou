@@ -587,16 +587,27 @@ input[type="checkbox"].switch:checked::after { left: 27px; }
   max-height: 62vh;
   -webkit-overflow-scrolling: touch;
   display: grid;
-  place-items: center;
+  /* 内容从左上角开始排布：缩放后画布尺寸变化，靠左上对齐才不会跳动 */
+  place-items: start;
   padding: 8px;
   min-height: 180px;
 }
-.canvas-wrap > canvas { grid-area: 1 / 1; }
+.canvas-wrap > .canvas-holder { grid-area: 1 / 1; }
+.canvas-holder {
+  /* 承载缩放后的占位尺寸，让容器滚动范围正确 */
+  position: relative;
+  width: max-content;
+  height: max-content;
+}
 #stage {
   display: block;
   image-rendering: pixelated;
   border-radius: 8px;
   touch-action: pan-x pan-y;
+  /* 缩放走 CSS transform，由 GPU 合成，不改画布分辨率，
+     避免高倍缩放时画布像素量爆炸（104列 x 40x 曾达 1.5 亿像素） */
+  will-change: transform;
+  transform-origin: 0 0;
 }
 .stage-empty {
   grid-area: 1 / 1;
@@ -618,6 +629,34 @@ input[type="checkbox"].switch:checked::after { left: 27px; }
   margin: 12px 0 4px;
 }
 .zoom-row input[type="range"] { flex: 1; }
+
+/* 缩放状态与快捷按钮 */
+.zoom-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 2px 4px;
+  font-size: 12px;
+}
+.zoom-label {
+  font-weight: 800;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+  min-width: 42px;
+}
+.link-mini {
+  background: none;
+  border: none;
+  padding: 2px 0;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--pink);
+  text-decoration: underline wavy rgba(244, 88, 126, .45);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.link-mini:last-of-type { margin-left: auto; }
 .btn-round {
   width: 38px; height: 38px;
   flex: none;

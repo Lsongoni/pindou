@@ -188,14 +188,21 @@
       </div>
 
       <div class="canvas-wrap" id="canvasWrap">
-        <canvas id="stage"></canvas>
+        <div class="canvas-holder" id="canvasHolder">
+          <canvas id="stage"></canvas>
+        </div>
         <div class="stage-empty" id="stageEmpty">先选一张图片，图纸会自动出现在这里 ✨</div>
       </div>
 
       <div class="zoom-row">
         <button class="btn-round" id="zoomOut" type="button" aria-label="缩小">−</button>
-        <input type="range" id="zoomRange" min="4" max="40" step="1" value="14" />
+        <input type="range" id="zoomRange" min="20" max="800" step="5" value="100" />
         <button class="btn-round" id="zoomIn" type="button" aria-label="放大">+</button>
+      </div>
+      <div class="zoom-meta">
+        <span class="zoom-label" id="zoomLabel">100%</span>
+        <button type="button" class="link-mini" id="zoomFit">适应宽度</button>
+        <button type="button" class="link-mini" id="zoomFull">看全图</button>
       </div>
 
       <div class="totals">

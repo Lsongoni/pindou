@@ -192,25 +192,47 @@ function measureCode(ctx, label, fontSize) {
 function drawCodes(ctx, pattern, palette, { cell, ox, oy, view, force = false }) {
   if (cell < 7) return;
 
-  // 字号要真正跟着格子缩放。
-  // 0.6 的比例让 3 字符色号（如 "A18"）占满格子约 90%，
-  // 上限 14px 防止大格子时字过大。
-  const fs = Math.max(5, Math.min(cell * 0.6, 14));
-
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = `700 ${fs}px -apple-system, "PingFang SC", Helvetica, Arial, sans-serif`;
-
   const { cols, rows } = pattern;
   // 可用宽度留 12% 余量，避免文字蹭到格子边线
   const limit = cell * 0.88;
 
-  // 先测一次最宽的色号，装不下就整体跳过（避免半张图有号半张没有）
-  const widest = palette.reduce(
-    (m, p) => Math.max(m, measureCode(ctx, p.code, fs)),
-    0
-  );
-  if (!force && widest > limit) return;
+  const setFont = (size) => {
+    ctx.font = `700 ${size}px -apple-system, "PingFang SC", Helvetica, Arial, sans-serif`;
+  };
+
+  // 找出实际用到的色号里最宽的那个
+  const usedCodes = new Set();
+  for (let i = 0; i < pattern.grid.length; i++) {
+    const g = pattern.grid[i];
+    if (g >= 0) usedCodes.add(g);
+  }
+  if (!usedCodes.size) return;
+
+  // 从理想字号开始，逐步缩小直到最宽的色号能放进格子。
+  // 之前用一个固定比例再「装不下就整层跳过」，导致 18px 格子配
+  // 10.8px 字号时 3 字符色号差一点点就超标，整张图的色号全没了。
+  let fs = Math.min(cell * 0.56, 14);
+  let widest = 0;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    setFont(fs);
+    widest = 0;
+    for (const idx of usedCodes) {
+      const w = measureCode(ctx, palette[idx].code, fs);
+      if (w > widest) widest = w;
+    }
+    if (widest <= limit) break;
+    fs *= 0.9;
+  }
+
+  if (widest > limit) {
+    // 实在放不下（格子太小）：除非强制，否则不画
+    if (!force) return;
+  }
+
+  setFont(fs);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const limitNow = Math.max(limit, widest);
 
   for (let gy = 0; gy < rows; gy++) {
     const y = oy + gy * cell + cell / 2;
@@ -219,6 +241,7 @@ function drawCodes(ctx, pattern, palette, { cell, ox, oy, view, force = false })
       const idx = pattern.grid[rowOff + gx];
       if (idx < 0) continue;
       const c = palette[idx];
+      if (measureCode(ctx, c.code, fs) > limitNow) continue;
       if (measureCode(ctx, c.code, fs) > limit) continue;
 
       ctx.fillStyle = contrastInk(c);

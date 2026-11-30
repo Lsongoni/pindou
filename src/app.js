@@ -51,12 +51,16 @@ const els = {
   resetAdjBtn: $('resetAdjBtn'),
 
   stage: $('stage'),
+  canvasHolder: $('canvasHolder'),
   stageEmpty: $('stageEmpty'),
   canvasWrap: $('canvasWrap'),
   viewSeg: $('viewSeg'),
   zoomRange: $('zoomRange'),
   zoomIn: $('zoomIn'),
   zoomOut: $('zoomOut'),
+  zoomLabel: $('zoomLabel'),
+  zoomFit: $('zoomFit'),
+  zoomFull: $('zoomFull'),
 
   totalBeads: $('totalBeads'),
   totalColors: $('totalColors'),
@@ -91,7 +95,7 @@ const state = {
   grid: true,
   codes: true,
   ruler: false,
-  zoom: 14,
+  zoom: 1,
   autoFit: true,
   renderedCell: 0,
   aspect: 0,
@@ -389,6 +393,11 @@ function regenerate() {
 
   renderLegend(pattern);
   paint();
+
+  // 出图后自动适应宽度，保证一上来就能看到全图范围
+  requestAnimationFrame(() => {
+    if (state.autoFit) zoomToFitWidth();
+  });
 }
 
 /**
@@ -410,37 +419,58 @@ function updateColorHint(pattern, limit) {
   }
 }
 
-/* ─────────── 画布 ─────────── */
+/**
+ * 画布渲染策略：固定基准分辨率 + CSS transform 缩放。
+ *
+ * 之前的两代做法都有问题：
+ *   a) 按缩放级别重算画布像素 → zoom 大时 104列*dpr3 要 1.5 亿像素，
+ *      超过 iPhone canvas 上限，分配失败，图和色号全没了；
+ *   b) 只画基准尺寸再 CSS 放大 → 基准格子太小，色号根本没画上去，
+ *      放大后只是把小方块放大，看不到色号。
+ *
+ * 现在：基准格子固定足够大（能容纳色号），整张图按这个分辨率渲染一次，
+ * 缩放只做 CSS transform。像素量恒定，放大缩小时不重新分配。
+ */
+
+// 基准格子尺寸（逻辑像素）。18px 能让色号以 ~11px 字号清晰绘制，
+// 这是预览时「放大就能看清色号」的前提。
+const BASE_CELL = 18;
+
+// 画布总像素上限（iOS Safari 约 1670 万，留足余量给其他图层）
+const MAX_CANVAS_PIXELS = 12e6;
+
 function paint() {
   if (!state.pattern) return;
 
   const { cols, rows } = state.pattern;
-  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-  // 可用宽度：卡片内宽减去内边距与画布边框
-  const avail = Math.max(160, els.canvasWrap.clientWidth - 22);
-  // 手机上默认按宽度自适应，用户手动缩放后以缩放手感为准
-  let cell = state.zoom;
-  if (state.autoFit) {
-    const rulerW = state.ruler ? Math.max(18, 0) : 0;
-    cell = Math.floor((avail - rulerW - 6) / cols);
-    cell = clamp(cell, 3, 40);
+  // 先用基准格子算尺寸，再看像素量是否超标；
+  // 超标就等比缩小基准格子（而不是砍内容），保持整张图完整。
+  let cell = BASE_CELL;
+  let bw = makeGeom(cols, rows, cell, { ruler: state.ruler }).width;
+  let bh = makeGeom(cols, rows, cell, { ruler: state.ruler }).height;
+
+  const budget = MAX_CANVAS_PIXELS / (dpr * dpr);
+  if (bw * bh > budget) {
+    const k = Math.sqrt(budget / (bw * bh));
+    cell = Math.max(6, cell * k);
+    bw = Math.round(cols * cell + (state.ruler ? 20 : 0));
+    bh = Math.round(rows * cell + (state.ruler ? 20 : 0));
   }
 
-  const geom = makeGeom(cols, rows, cell, { ruler: state.ruler });
-
   const cv = els.stage;
-  cv.width = Math.round(geom.width * dpr);
-  cv.height = Math.round(geom.height * dpr);
-  cv.style.width = geom.width + 'px';
-  cv.style.height = geom.height + 'px';
+  cv.width = Math.round(bw * dpr);
+  cv.height = Math.round(bh * dpr);
+  cv.style.width = bw + 'px';
+  cv.style.height = bh + 'px';
 
   const ctx = cv.getContext('2d');
   drawPattern(ctx, state.pattern, state.palette, {
     cell,
     view: state.view,
     grid: state.grid,
-    codes: state.codes && cell >= 10,
+    codes: state.codes,
     ruler: state.ruler,
     dpr,
     background: '#ffffff',
@@ -448,6 +478,32 @@ function paint() {
   });
 
   state.renderedCell = cell;
+  applyZoom();
+}
+
+/**
+ * 把缩放应用到画布显示上（纯 CSS transform，不重绘）。
+ *
+ * 用外层 wrapper 的宽高来「占位」，这样 transform 缩放后
+ * 滚动条范围才是正确的——单纯 scale 元素不会改变它在布局中占的空间。
+ */
+function applyZoom() {
+  const cv = els.stage;
+  if (!cv.width) return;
+
+  const scale = state.zoom;
+  const w = parseFloat(cv.style.width) || cv.width;
+  const h = parseFloat(cv.style.height) || cv.height;
+
+  cv.style.transform = scale === 1 ? 'none' : `scale(${scale})`;
+  cv.style.transformOrigin = '0 0';
+
+  // 用 wrapper 撑出缩放后的实际占位，保证容器能滚到右下角
+  const holder = els.canvasHolder;
+  if (holder) {
+    holder.style.width = Math.round(w * scale) + 'px';
+    holder.style.height = Math.round(h * scale) + 'px';
+  }
 }
 
 /* ─────────── 图例 ─────────── */
@@ -711,23 +767,66 @@ document.querySelectorAll('.tg[data-toggle]').forEach((btn) => {
 
 els.zoomRange.addEventListener('input', () => {
   state.autoFit = false;
-  state.zoom = Number(els.zoomRange.value);
-  paint();
+  state.zoom = Number(els.zoomRange.value) / 100;
+  applyZoom();
+  updateZoomLabel();
 });
 els.zoomIn.addEventListener('click', () => {
   state.autoFit = false;
-  state.zoom = (state.renderedCell || state.zoom) + 3;
-  state.zoom = clamp(state.zoom, 4, 40);
-  els.zoomRange.value = String(state.zoom);
-  paint();
+  state.zoom = clamp(Math.round(state.zoom * 100) + 25, 20, 800) / 100;
+  els.zoomRange.value = String(Math.round(state.zoom * 100));
+  applyZoom();
+  updateZoomLabel();
 });
 els.zoomOut.addEventListener('click', () => {
   state.autoFit = false;
-  state.zoom = (state.renderedCell || state.zoom) - 3;
-  state.zoom = clamp(state.zoom, 4, 40);
-  els.zoomRange.value = String(state.zoom);
-  paint();
+  state.zoom = clamp(Math.round(state.zoom * 100) - 25, 20, 800) / 100;
+  els.zoomRange.value = String(Math.round(state.zoom * 100));
+  applyZoom();
+  updateZoomLabel();
 });
+
+function updateZoomLabel() {
+  if (!els.zoomLabel) return;
+  els.zoomLabel.textContent = Math.round(state.zoom * 100) + '%';
+}
+
+/** 缩放到指定倍数并同步滑块 */
+function setZoom(z) {
+  state.zoom = clamp(z, 0.2, 8);
+  els.zoomRange.value = String(Math.round(state.zoom * 100));
+  applyZoom();
+  updateZoomLabel();
+}
+
+/** 适应宽度：让图纸横向正好铺满可视区 */
+function zoomToFitWidth() {
+  const cv = els.stage;
+  const baseW = parseFloat(cv.style.width) || cv.width;
+  const avail = els.canvasWrap.clientWidth - 24;
+  if (baseW > 0 && avail > 0) {
+    state.autoFit = true;
+    setZoom(avail / baseW);
+  }
+}
+
+/** 看全图：让整张图（宽和高）都塞进可视区 */
+function zoomToFull() {
+  const cv = els.stage;
+  const baseW = parseFloat(cv.style.width) || cv.width;
+  const baseH = parseFloat(cv.style.height) || cv.height;
+  const availW = els.canvasWrap.clientWidth - 24;
+  const availH = els.canvasWrap.clientHeight - 24;
+  if (baseW > 0 && baseH > 0 && availW > 0) {
+    // 取宽高两个方向更小的缩放比，保证整张图都能看见
+    const z = Math.min(availW / baseW, availH > 0 ? availH / baseH : Infinity);
+    state.autoFit = false;
+    setZoom(z);
+  }
+}
+
+els.zoomFit.addEventListener('click', zoomToFitWidth);
+els.zoomFull.addEventListener('click', zoomToFull);
 
 // 转屏 / 尺寸变化后重新自适应
 let resizeTimer = null;
