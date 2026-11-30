@@ -617,6 +617,18 @@ input[type="range"]::-moz-range-thumb {
   padding: 24px 0;
 }
 
+/* 合并列表里「选中的颜色」与「其余色卡」之间的分隔 */
+.picker-sep {
+  grid-column: 1 / -1;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink-soft);
+  text-align: center;
+  padding: 8px 0 4px;
+  border-top: 2px dotted #e3d7c6;
+  margin-top: 6px;
+}
+
 /* 小号分段控件 */
 .seg-sm { margin-bottom: 10px; }
 .seg-sm button { padding: 6px 14px; font-size: 12px; }
@@ -897,8 +909,41 @@ input[type="checkbox"].switch:checked::after { left: 27px; }
   white-space: nowrap;
 }
 
+/* ───────── 撤销 / 重做 图标按钮 ───────── */
+.undo-bar {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin: 16px 0 10px;
+}
+.icon-btn {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 2.5px solid var(--ink);
+  border-radius: 12px;
+  background: var(--white);
+  color: var(--ink);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  transition: transform .08s, box-shadow .08s, opacity .15s;
+}
+.icon-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: none;
+}
+.icon-btn:disabled {
+  opacity: .35;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+.icon-btn svg { display: block; }
+
 /* ───────── 动作按钮 ───────── */
-.actions { display: flex; gap: 10px; margin-top: 18px; }
+.actions { display: flex; gap: 10px; margin-top: 6px; }
 .actions .btn { flex: 1; padding: 14px 10px; font-size: 16px; }
 
 .footer-note {
