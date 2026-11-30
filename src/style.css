@@ -351,15 +351,79 @@ input[type="range"]::-moz-range-thumb {
   width: 22px; height: 22px; border-radius: 50%;
   background: var(--pink); border: 2.5px solid var(--ink);
 }
+/* 刻度条。
+   为什么不用 space-between：三个文字宽度不同（"8" 窄、"120" 宽），
+   space-between 分配的是「剩余空间均分」，导致中间文字的中心并不在 50% 处。
+   正确做法：
+     - 中间刻度绝对定位在 50% 并 translateX(-50%)，精确居中；
+     - 首尾刻度分别贴左/贴右，靠 margin 内缩补偿 thumb 半径。
+   宽度 8–120 的中点是 64，颜色 2–64 的中点是 33。 */
 .range-scale {
-  display: flex;
-  justify-content: space-between;
+  position: relative;
+  height: 15px;
+  margin: -4px 13px 0;
   font-size: 11px;
+  line-height: 1;
   color: var(--ink-soft);
   font-weight: 700;
-  padding: 0 4px;
-  margin-top: -2px;
 }
+.range-scale span {
+  position: absolute;
+  top: 0;
+  white-space: nowrap;
+}
+.range-scale span:nth-child(1) {
+  left: 0;
+  transform: translateX(-50%);
+}
+.range-scale span:nth-child(2) {
+  left: 50%;
+  transform: translateX(-50%);
+}
+.range-scale span:nth-child(3) {
+  left: 100%;
+  transform: translateX(-50%);
+}
+
+/* 底板快捷按钮 */
+.presets {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.preset {
+  flex: 1;
+  padding: 8px 6px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--ink);
+  background: var(--blue-soft);
+  border: 2.5px solid var(--ink);
+  border-radius: 999px;
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+}
+.preset:active { transform: translateY(2px); box-shadow: none; }
+.preset.on { background: var(--yellow); }
+
+/* 超板提醒 */
+.warn {
+  margin: 10px 0 0;
+  padding: 9px 12px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  font-weight: 700;
+  color: #9a3412;
+  background: #fff1e6;
+  border: 2px solid #f4a261;
+  border-radius: 12px;
+}
+.warn b { color: #c2410c; }
+
+/* 小号分段控件 */
+.seg-sm { margin-bottom: 10px; }
+.seg-sm button { padding: 6px 14px; font-size: 12px; }
 
 /* ───────── 开关 ───────── */
 .switch-row {

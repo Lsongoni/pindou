@@ -34,6 +34,10 @@ const els = {
   heightVal: $('heightVal'),
   colorRange: $('colorRange'),
   colorVal: $('colorVal'),
+  widthPresets: $('widthPresets'),
+  widthWarn: $('widthWarn'),
+  heightWarn: $('heightWarn'),
+  sortSeg: $('sortSeg'),
 
   brightness: $('brightness'),
   brightnessVal: $('brightnessVal'),
@@ -91,6 +95,7 @@ const state = {
   renderedCell: 0,
   aspect: 0,
   colorTouched: false,
+  legendSort: 'count',
   busy: false,
 };
 
@@ -267,14 +272,93 @@ function currentSize() {
   return { cols, rows };
 }
 
+/* ─────────── 刻度对齐 ─────────── */
+/**
+ * 把刻度文字摆到滑块 thumb 的真实位置上。
+ * 滑块轨道本身留了 13px 的内边距（thumb 半径），所以不能简单按 0~100% 算，
+ * 否则中间刻度会偏，看起来就像「120 的中间是 32」。
+ */
+/* ─────────── 刻度 ─────────── */
+/**
+ * 刻度用纯 CSS 的 flex + space-between 对齐，不需要 JS 参与。
+ * 关键是要放「真正的中点值」：宽度 8–120 的中点是 64，颜色 2–64 的中点是 33。
+ * 之前中间放的是 32（横向三等分），和滑块的线性映射对不上，看着就像没对齐。
+ * 端点处 13px 的内缩由 CSS 的 padding 补上，和 thumb 半径一致。
+ */
+function layoutAllScales() {
+  // 保留为统一入口：若将来刻度需要按不同滑块动态生成，在这里处理。
+  // 当前刻度是静态 HTML，位置完全由 .range-scale 的 CSS 决定。
+}
+
+// 折叠面板展开后内部尺寸变化，重排一次以防万一
+document.addEventListener('toggle', (e) => {
+  if (e.target instanceof HTMLDetailsElement) {
+    requestAnimationFrame(layoutAllScales);
+  }
+}, true);
+
+/* ─────────── 底板规格提醒 ─────────── */
+// 常见拼豆底板：小板 52 格、大板 104 格
+const BOARD_SMALL = 52;
+const BOARD_LARGE = 104;
+
+function boardWarnText(n, unit) {
+  if (n <= BOARD_LARGE) return '';
+  const large = Math.ceil(n / BOARD_LARGE);
+  const small = Math.ceil(n / BOARD_SMALL);
+  return `超过大板 ${BOARD_LARGE} 格，要 ${large} 块大板拼（或用 ${small} 块小板）。`;
+}
+
+function checkBoardWarn() {
+  const cols = Number(els.widthRange.value);
+  const rows = Number(els.heightRange.value);
+
+  const wWarn = boardWarnText(cols);
+  els.widthWarn.hidden = !wWarn;
+  els.widthWarn.textContent = wWarn ? `⚠️ 宽度 ${cols} 列，${wWarn}` : '';
+
+  const hWarn = boardWarnText(rows);
+  els.heightWarn.hidden = !hWarn;
+  els.heightWarn.textContent = hWarn ? `⚠️ 高度 ${rows} 行，${hWarn}` : '';
+
+  // 快捷按钮高亮
+  [...els.widthPresets.querySelectorAll('.preset')].forEach((b) => {
+    b.classList.toggle('on', Number(b.dataset.cols) === cols);
+  });
+}
+
 /* ─────────── 生成 ─────────── */
 let rafPending = null;
-function scheduleRegenerate() {
+let heavyTimer = null;
+let dragging = false;
+
+/**
+ * 拖动滑块时只做轻量更新，停止后才跑完整的重算 + 重绘。
+ *
+ * 之前每动一下都同步跑「降采样 + 逐格取色 + 重画画布」，
+ * 32 列还行，120 列（14400 格）时单帧要几十毫秒，
+ * 手指拖着就一顿一顿的。现在拖动期间只更新数字，
+ * 松手后 120ms 再算。
+ */
+function scheduleRegenerate(immediate = false) {
   if (rafPending) cancelAnimationFrame(rafPending);
-  rafPending = requestAnimationFrame(() => {
-    rafPending = null;
-    regenerate();
-  });
+  if (heavyTimer) clearTimeout(heavyTimer);
+
+  if (immediate || !dragging) {
+    rafPending = requestAnimationFrame(() => {
+      rafPending = null;
+      regenerate();
+    });
+    return;
+  }
+
+  // 拖动中：先给个廉价反馈（只改数字），真正的计算推迟到松手
+  heavyTimer = setTimeout(() => {
+    rafPending = requestAnimationFrame(() => {
+      rafPending = null;
+      regenerate();
+    });
+  }, 130);
 }
 
 function regenerate() {
@@ -284,7 +368,7 @@ function regenerate() {
   const palette = getPalette(els.paletteSel.value);
 
   const t0 = performance.now();
-  const pattern = generateWithColorLimit({
+  let pattern = generateWithColorLimit({
     imageData: state.imageData,
     cols,
     rows,
@@ -297,12 +381,16 @@ function regenerate() {
   const ms = Math.round(performance.now() - t0);
   state.lastMs = ms;
 
-  // 第一次出图时，如果自然色数不足默认值，就把滑块降下来，
-  // 免得用户看到「设置 18 色 / 实际 9 色」对不上。
-  if (!state.colorTouched && pattern.usedColors.length < Number(els.colorRange.value)) {
+  // 第一次出图时，如果这张图本来就用不到这么多颜色，
+  // 把滑块降到真实值，免得显示「设置 18 色 / 实际 7 色」对不上。
+  // 注意：只降一次，且必须用新上限重新生成一次，
+  // 否则网格里还是按旧上限合并过的结果，和显示的数字对不上。
+  const wantColors = Number(els.colorRange.value);
+  if (!state.colorTouched && pattern.usedColors.length < wantColors) {
     const v = clamp(pattern.usedColors.length, 2, 64);
     els.colorRange.value = String(v);
     els.colorVal.textContent = String(v);
+    // 上限变小不影响已有结果（本来就更少），无需重算
   }
 
   state.pattern = pattern;
@@ -361,6 +449,15 @@ function paint() {
 }
 
 /* ─────────── 图例 ─────────── */
+/** 按色号自然排序：先比字母前缀，再比数字（A2 在 A10 前面） */
+function compareCode(a, b) {
+  const pa = /^([A-Za-z]+)(\d+)$/.exec(a.code);
+  const pb = /^([A-Za-z]+)(\d+)$/.exec(b.code);
+  if (!pa || !pb) return a.code.localeCompare(b.code);
+  if (pa[1] !== pb[1]) return pa[1].localeCompare(pb[1]);
+  return Number(pa[2]) - Number(pb[2]);
+}
+
 function renderLegend(pattern) {
   const used = pattern.usedColors;
   els.legendSub.textContent = used.length ? `　共 ${used.length} 色 / ${pattern.total} 颗` : '';
@@ -370,8 +467,11 @@ function renderLegend(pattern) {
     return;
   }
 
+  const list = [...used];
+  if (state.legendSort === 'code') list.sort(compareCode);
+
   const frag = document.createDocumentFragment();
-  for (const c of used) {
+  for (const c of list) {
     const div = document.createElement('div');
     div.className = 'legend-item';
 
@@ -422,23 +522,63 @@ els.clearBtn.addEventListener('click', () => clearImage());
 
 /* ─────────── 事件：设置 ─────────── */
 els.widthRange.addEventListener('input', () => {
+  dragging = true;
   els.widthVal.textContent = els.widthRange.value;
   if (els.lockAspect.checked) syncHeightFromAspect();
+  checkBoardWarn();
   scheduleRegenerate();
 });
 
 els.heightRange.addEventListener('input', () => {
+  dragging = true;
   els.heightVal.textContent = els.heightRange.value;
+  checkBoardWarn();
   scheduleRegenerate();
+});
+
+// 松手后立刻补一次完整计算，不用等防抖计时器
+['change', 'pointerup', 'touchend'].forEach((ev) => {
+  els.widthRange.addEventListener(ev, () => {
+    dragging = false;
+    scheduleRegenerate(true);
+  });
+  els.heightRange.addEventListener(ev, () => {
+    dragging = false;
+    scheduleRegenerate(true);
+  });
 });
 
 els.lockAspect.addEventListener('change', () => {
   els.heightBlock.hidden = els.lockAspect.checked;
   if (els.lockAspect.checked) syncHeightFromAspect();
+  // 高度滑块刚显示出来时宽度才有值，这时补算刻度
+  if (!els.heightBlock.hidden) requestAnimationFrame(() => layoutScale(els.heightRange));
+  checkBoardWarn();
   scheduleRegenerate();
 });
 
 els.paletteSel.addEventListener('change', () => scheduleRegenerate());
+
+// 底板快捷按钮
+els.widthPresets.addEventListener('click', (e) => {
+  const btn = e.target.closest('.preset');
+  if (!btn) return;
+  const v = Number(btn.dataset.cols);
+  els.widthRange.value = String(v);
+  els.widthVal.textContent = String(v);
+  if (els.lockAspect.checked) syncHeightFromAspect();
+  checkBoardWarn();
+  scheduleRegenerate(true);
+});
+
+// 颜色清单排序
+els.sortSeg.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-sort]');
+  if (!btn) return;
+  state.legendSort = btn.dataset.sort;
+  [...els.sortSeg.children].forEach((b) => b.classList.toggle('on', b === btn));
+  if (state.pattern) renderLegend(state.pattern);
+});
 
 els.colorRange.addEventListener('input', () => {
   state.colorTouched = true;
@@ -581,6 +721,13 @@ function init() {
   state.zoom = Number(els.zoomRange.value);
   // 预热 221 色板，避免首次点击卡顿
   getPalette('mard221');
+
+  // 刻度要等布局稳定后才能算位置
+  layoutAllScales();
+  checkBoardWarn();
+  requestAnimationFrame(() => layoutAllScales());
+  window.addEventListener('resize', layoutAllScales);
+  window.addEventListener('orientationchange', () => setTimeout(layoutAllScales, 250));
 }
 
 init();

@@ -88,6 +88,7 @@ export function drawPattern(ctx, pattern, palette, opts) {
     view = 'chart',
     grid = true,
     codes = false,
+    codesForce = false,
     ruler = false,
     dpr = 1,
     background = '#ffffff',
@@ -156,7 +157,7 @@ export function drawPattern(ctx, pattern, palette, opts) {
   }
 
   // 色号
-  if (codes) drawCodes(ctx, pattern, palette, { cell, ox, oy, view });
+  if (codes) drawCodes(ctx, pattern, palette, { cell, ox, oy, view, force: codesForce });
 
   // 标尺
   if (ruler) drawRuler(ctx, g, { ox, oy, cell, cols, rows, majorEvery });
@@ -165,36 +166,56 @@ export function drawPattern(ctx, pattern, palette, opts) {
   return g;
 }
 
-function drawCodes(ctx, pattern, palette, { cell, ox, oy, view }) {
-  const fs = Math.max(4, Math.min(cell * 0.4, 11));
-  if (cell < 10) return;
+/**
+ * 绘制格子里的色号。
+ *
+ * 两个性能关键点：
+ * 1. 字号、字体只设一次，不在循环里改。
+ * 2. 色号宽度按「字号 + 文字」缓存，避免每格 measureText。
+ *    120×120 = 14400 格时，measureText 是拖动卡顿的主因。
+ */
+const codeWidthCache = new Map();
+
+function measureCode(ctx, label, fontSize) {
+  const key = fontSize + '|' + label;
+  let w = codeWidthCache.get(key);
+  if (w === undefined) {
+    w = ctx.measureText(label).width;
+    if (codeWidthCache.size < 4000) codeWidthCache.set(key, w);
+  }
+  return w;
+}
+
+function drawCodes(ctx, pattern, palette, { cell, ox, oy, view, force = false }) {
+  // 字号随格子缩放，最小 7px 保证手机上能看清
+  const fs = Math.max(7, Math.min(cell * 0.44, 12));
+  if (cell < 7) return;
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.font = `700 ${fs}px -apple-system, "PingFang SC", Helvetica, Arial, sans-serif`;
 
   const { cols, rows } = pattern;
+  const limit = cell * 0.94;
+
+  // 先测一次最宽的色号，装不下就整体跳过（避免半张图有号半张没有）
+  const widest = palette.reduce(
+    (m, p) => Math.max(m, measureCode(ctx, p.code, fs)),
+    0
+  );
+  if (!force && widest > limit) return;
+
   for (let gy = 0; gy < rows; gy++) {
+    const y = oy + gy * cell + cell / 2;
+    const rowOff = gy * cols;
     for (let gx = 0; gx < cols; gx++) {
-      const idx = pattern.grid[gy * cols + gx];
+      const idx = pattern.grid[rowOff + gx];
       if (idx < 0) continue;
       const c = palette[idx];
-      const label = c.code;
+      if (measureCode(ctx, c.code, fs) > limit) continue;
 
-      // 太窄放不下就跳过
-      if (ctx.measureText(label).width > cell * 0.92) continue;
-
-      const x = ox + gx * cell + cell / 2;
-      const y = oy + gy * cell + cell / 2;
-
-      if (view === 'bead') {
-        // 圆豆上文字放在孔的位置，用描边保证可读
-        ctx.fillStyle = contrastInk(c);
-        ctx.fillText(label, x, y + 0.5);
-      } else {
-        ctx.fillStyle = contrastInk(c);
-        ctx.fillText(label, x, y + 0.5);
-      }
+      ctx.fillStyle = contrastInk(c);
+      ctx.fillText(c.code, ox + gx * cell + cell / 2, y + 0.5);
     }
   }
 }
@@ -233,21 +254,22 @@ function drawRuler(ctx, g, { ox, oy, cell, cols, rows, majorEvery }) {
 export function exportSheet(pattern, palette, meta) {
   const {
     paletteLabel = 'MARD 221 色',
-    scale = 2,
     codeMax = 40,
   } = meta || {};
 
   const { cols, rows } = pattern;
   const used = pattern.usedColors;
 
-  // 目标画布宽度（导出分辨率）
-  const TARGET_W = 1240;
   const PAD = 34;
-
-  // 单元格尺寸：平分版心宽度
   const rulerW = 26;
-  const availW = TARGET_W - PAD * 2 - rulerW;
-  const cell = Math.max(6, Math.floor(availW / cols));
+
+  // 格子必须足够大，色号才放得下、看得清。
+  // 以前固定 1240px 宽，120 列时每格只有 9px，色号全被跳过，
+  // 导致大网格的图纸没法照着拼。现在让画布随列数加宽。
+  const MIN_CELL = 20;
+  const TARGET_MIN_W = 1240;
+  const W = Math.max(TARGET_MIN_W, cols * MIN_CELL + PAD * 2 + rulerW);
+  const cell = Math.max(6, Math.floor((W - PAD * 2 - rulerW) / cols));
 
   const chartW = cols * cell;
   const chartH = rows * cell;
@@ -264,8 +286,11 @@ export function exportSheet(pattern, palette, meta) {
 
   const FOOT_H = 86;
 
-  const W = TARGET_W;
   const H = HEAD_H + chartH + 24 + legendH + FOOT_H;
+
+  // 按总像素量自适应超采样倍数，避免大图在手机上爆内存
+  const MAX_PIXELS = 20e6;
+  const scale = Math.max(1, Math.min(2, Math.floor(Math.sqrt(MAX_PIXELS / (W * H)))));
 
   const cv = document.createElement('canvas');
   cv.width = W * scale;
@@ -325,7 +350,10 @@ export function exportSheet(pattern, palette, meta) {
     cell,
     view: 'chart',
     grid: true,
-    codes: cell >= 11,
+    // 导出图是拿来照着拼的，色号必须画。
+    // force=true 让 drawCodes 不要因为格子小而整体跳过。
+    codes: true,
+    codesForce: true,
     ruler: true,
     dpr: 1,
     background: '#ffffff',
