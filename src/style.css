@@ -615,10 +615,20 @@ input[type="range"]::-moz-range-thumb {
 }
 
 /* ───────── 逐格修改面板 ───────── */
+/* 层级规划（避免弹层叠错页）：
+   普通弹层 .overlay      = 50
+   编辑器 .edit-overlay   = 60（盖住整页）
+   编辑器里的调色板       = 70（必须高于编辑器，否则被压到下面一层）
+   提示 toast             = 90 */
 .edit-overlay {
+  z-index: 60;
   align-items: stretch;
   padding: 0;
   background: rgba(58, 46, 57, .4);
+}
+/* 编辑器打开时，其上的调色板要再高一层（由 JS 加 .above-edit） */
+#pickerOverlay.above-edit {
+  z-index: 70;
 }
 .edit-panel {
   width: 100%;

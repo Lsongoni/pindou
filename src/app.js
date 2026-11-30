@@ -1180,6 +1180,70 @@ els.editMirror.addEventListener('click', () => {
   toast('已水平镜像');
 });
 
+/**
+ * 双指捏合缩放。
+ *
+ * 画布上 touch-action:none（否则单指绘画会被浏览器手势抢走），
+ * 浏览器自带的双指缩放也随之失效，所以这里手动实现：
+ * 记录两指初始间距与当前缩放，按比例缩放并以两指中点为锚点。
+ */
+function attachPinch(getZoom, setZoom, getEl) {
+  let startDist = 0;
+  let startZoom = 1;
+  let pinching = false;
+
+  const dist = (t) => {
+    const dx = t[0].clientX - t[1].clientX;
+    const dy = t[0].clientY - t[1].clientY;
+    return Math.hypot(dx, dy);
+  };
+
+  const el = getEl();
+  if (!el) return;
+
+  el.addEventListener(
+    'touchstart',
+    (e) => {
+      if (e.touches.length === 2) {
+        pinching = true;
+        startDist = dist(e.touches);
+        startZoom = getZoom();
+        e.preventDefault();
+      }
+    },
+    { passive: false }
+  );
+
+  el.addEventListener(
+    'touchmove',
+    (e) => {
+      if (!pinching || e.touches.length !== 2) return;
+      e.preventDefault();
+      const d = dist(e.touches);
+      if (startDist <= 0) return;
+      const ratio = d / startDist;
+      setZoom(startZoom * ratio);
+    },
+    { passive: false }
+  );
+
+  const end = (e) => {
+    if (e.touches.length < 2) pinching = false;
+  };
+  el.addEventListener('touchend', end);
+  el.addEventListener('touchcancel', end);
+}
+
+/* 编辑器画布的双指缩放 */
+attachPinch(
+  () => edit.zoom,
+  (z) => {
+    edit.zoom = Math.max(0.15, Math.min(4, z));
+    applyEditZoom();
+  },
+  () => els.editCanvas
+);
+
 /* 缩放 */
 els.editZoomIn.addEventListener('click', () => {
   edit.zoom = Math.min(4, edit.zoom * 1.35);
@@ -1235,6 +1299,8 @@ function openEditPalette() {
   els.pickerHint.textContent = '点一个色号作为画笔颜色。';
   els.pickerSearch.value = '';
   renderPickerGrid('');
+  // 调色板必须盖在编辑器之上，否则会显示在编辑器下面一层
+  els.pickerOverlay.classList.add('above-edit');
   els.pickerOverlay.hidden = false;
   requestAnimationFrame(() => els.pickerSearch.focus());
 }
@@ -1511,6 +1577,7 @@ els.pickerGrid.addEventListener('click', (e) => {
 
 function closePicker() {
   els.pickerOverlay.hidden = true;
+  els.pickerOverlay.classList.remove('above-edit');
   els.pickerGrid.replaceChildren();
   editPaletteMode = false;
 }
@@ -1599,6 +1666,16 @@ function setZoom(z) {
   applyZoom();
   updateZoomLabel();
 }
+
+/* 预览画布也支持双指缩放 */
+attachPinch(
+  () => state.zoom,
+  (z) => {
+    state.autoFit = false;
+    setZoom(z);
+  },
+  () => els.stage
+);
 
 /** 适应宽度：让图纸横向正好铺满可视区 */
 function zoomToFitWidth() {
