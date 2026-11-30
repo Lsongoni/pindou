@@ -187,6 +187,11 @@
         </div>
       </div>
 
+      <div class="edit-actions">
+        <button type="button" class="btn btn-yellow small" id="mirrorBtn" disabled>🪞 水平镜像</button>
+        <button type="button" class="btn btn-blue small" id="editModeBtn" disabled>✏️ 逐格修改</button>
+      </div>
+
       <div class="canvas-wrap" id="canvasWrap">
         <div class="canvas-holder" id="canvasHolder">
           <canvas id="stage"></canvas>
@@ -291,6 +296,49 @@
     <div class="picker-grid" id="pickerGrid"></div>
     <div class="sheet-actions">
       <button class="btn btn-ghost" id="pickerCancel" type="button">取消</button>
+    </div>
+  </div>
+</div>
+
+<!-- 逐格修改 -->
+<div class="overlay edit-overlay" id="editOverlay" hidden>
+  <div class="edit-panel">
+    <div class="edit-head">
+      <button type="button" class="btn-done" id="editDone">✓ 完成</button>
+      <h3>逐格修改</h3>
+      <span class="edit-spacer"></span>
+    </div>
+
+    <div class="tool-grid">
+      <button type="button" class="tool on" data-tool="brush">🖌️ 画笔</button>
+      <button type="button" class="tool" data-tool="fill">🪣 填充</button>
+      <button type="button" class="tool" data-tool="eraser">🧽 橡皮</button>
+      <button type="button" class="tool" data-tool="picker">💧 吸管</button>
+      <button type="button" class="tool" id="editUndo">↩️ 撤销</button>
+      <button type="button" class="tool" id="editRedo">↪️ 重做</button>
+      <button type="button" class="tool" id="editMirror">🪞 镜像</button>
+    </div>
+
+    <div class="edit-zoom">
+      <button class="btn-round" id="editZoomOut" type="button" aria-label="缩小">−</button>
+      <span class="edit-zoom-val" id="editZoomVal">100%</span>
+      <button class="btn-round" id="editZoomIn" type="button" aria-label="放大">+</button>
+      <button class="btn-round wide" id="editZoomFit" type="button">适应</button>
+    </div>
+
+    <p class="edit-hint" id="editHint">按住图纸拖动查看 · 改色请切回画笔</p>
+
+    <div class="edit-canvas-wrap" id="editCanvasWrap">
+      <canvas id="editCanvas"></canvas>
+    </div>
+
+    <div class="palette-bar">
+      <div class="palette-current">
+        <span class="palette-dot" id="paletteDot"></span>
+        <span class="palette-code" id="paletteCode">A6</span>
+      </div>
+      <div class="palette-quick" id="paletteQuick"></div>
+      <button type="button" class="btn btn-yellow small" id="paletteMore">🎨 色卡</button>
     </div>
   </div>
 </div>

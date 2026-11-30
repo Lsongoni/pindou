@@ -82,6 +82,25 @@ const els = {
   savePng: $('savePng'),
   undoBtn: $('undoBtn'),
   redoBtn: $('redoBtn'),
+  mirrorBtn: $('mirrorBtn'),
+  editModeBtn: $('editModeBtn'),
+
+  editOverlay: $('editOverlay'),
+  editCanvas: $('editCanvas'),
+  editCanvasWrap: $('editCanvasWrap'),
+  editDone: $('editDone'),
+  editUndo: $('editUndo'),
+  editRedo: $('editRedo'),
+  editMirror: $('editMirror'),
+  editZoomIn: $('editZoomIn'),
+  editZoomOut: $('editZoomOut'),
+  editZoomFit: $('editZoomFit'),
+  editZoomVal: $('editZoomVal'),
+  editHint: $('editHint'),
+  paletteDot: $('paletteDot'),
+  paletteCode: $('paletteCode'),
+  paletteQuick: $('paletteQuick'),
+  paletteMore: $('paletteMore'),
 
   sheetOverlay: $('sheetOverlay'),
   sheetImg: $('sheetImg'),
@@ -215,6 +234,8 @@ function clearImage() {
   els.thumbRow.hidden = true;
   els.stageEmpty.hidden = false;
   els.savePng.disabled = true;
+  els.mirrorBtn.disabled = true;
+  els.editModeBtn.disabled = true;
   els.totalBeads.textContent = '—';
   els.totalColors.textContent = '—';
   els.gridSize.textContent = '—';
@@ -405,6 +426,8 @@ function regenerate() {
 
   els.stageEmpty.hidden = true;
   els.savePng.disabled = false;
+  els.mirrorBtn.disabled = false;
+  els.editModeBtn.disabled = false;
 
   applyPattern(pattern);
 
@@ -726,6 +749,470 @@ function applyPattern(pattern, opts = {}) {
   paint();
 }
 
+/**
+ * 水平镜像：左右翻转整张图。
+ * 直接重排 grid，不经过算法重算，所以颜色和用量完全不变。
+ */
+function mirrorHorizontal() {
+  if (!state.pattern) return;
+  const { grid, cols, rows } = state.pattern;
+
+  const out = new Int16Array(grid.length);
+  for (let y = 0; y < rows; y++) {
+    const rowOff = y * cols;
+    for (let x = 0; x < cols; x++) {
+      out[rowOff + (cols - 1 - x)] = grid[rowOff + x];
+    }
+  }
+
+  const next = summarize(out, cols, rows, state.palette);
+  applyPattern(next, { record: true });
+  toast('已水平镜像');
+}
+
+/* ─────────── 逐格修改 ─────────── */
+/**
+ * 编辑模式状态。
+ * 直接操作一份 grid 副本，点「完成」才写回主图案，
+ * 这样中途退出不会留下半成品。
+ */
+const edit = {
+  active: false,
+  tool: 'brush', // brush | fill | eraser | picker
+  colorIndex: -1,
+  zoom: 1, // 相对基准的倍数
+  baseCell: 20,
+  canvasW: 0,
+  canvasH: 0,
+  undo: [],
+  redo: [],
+  painting: false,
+  lastCell: null,
+};
+
+const EDIT_UNDO_LIMIT = 50;
+
+function enterEditMode() {
+  if (!state.pattern) return;
+
+  edit.active = true;
+  edit.tool = 'brush';
+  edit.undo = [];
+  edit.redo = [];
+  edit.painting = false;
+  edit.lastCell = null;
+  edit.canvasW = 0;
+
+  // 默认选中当前用量最多的颜色作为画笔色
+  edit.colorIndex = state.pattern.usedColors.length ? state.pattern.usedColors[0].index : -1;
+
+  // 初始化编辑用 grid 副本与画布尺寸
+  prepareEditCanvas();
+
+  els.editOverlay.hidden = false;
+  syncToolButtons();
+  syncEditUndoButtons();
+  buildQuickPalette();
+  updatePaletteCurrent();
+
+  requestAnimationFrame(() => {
+    fitEditCanvas();
+    drawEditCanvas();
+  });
+}
+
+function exitEditMode(save) {
+  edit.active = false;
+  els.editOverlay.hidden = true;
+
+  if (!save) return;
+
+  const next = summarize(
+    state.editGrid,
+    state.pattern.cols,
+    state.pattern.rows,
+    state.palette
+  );
+  applyPattern(next, { record: true });
+  toast('修改已保存');
+}
+
+/** 建立编辑用的画布尺寸与 grid 副本 */
+function prepareEditCanvas() {
+  const { cols, rows, grid } = state.pattern;
+  state.editGrid = new Int16Array(grid);
+
+  edit.baseCell = 20;
+  edit.canvasW = cols * edit.baseCell;
+  edit.canvasH = rows * edit.baseCell;
+
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cv = els.editCanvas;
+  cv.width = Math.round(edit.canvasW * dpr);
+  cv.height = Math.round(edit.canvasH * dpr);
+  cv.style.width = edit.canvasW + 'px';
+  cv.style.height = edit.canvasH + 'px';
+
+  edit.dpr = dpr;
+}
+
+function fitEditCanvas() {
+  if (!state.pattern) return;
+  if (!edit.canvasW) prepareEditCanvas();
+
+  const avail = els.editCanvasWrap.clientWidth - 28;
+  const full = Math.min(avail / edit.canvasW, (els.editCanvasWrap.clientHeight - 28) / edit.canvasH);
+  edit.zoom = Math.max(0.15, Math.min(full, 4));
+  applyEditZoom();
+}
+
+function applyEditZoom() {
+  const cv = els.editCanvas;
+  cv.style.transform = edit.zoom === 1 ? 'none' : `scale(${edit.zoom})`;
+  cv.style.transformOrigin = '0 0';
+  els.editZoomVal.textContent = Math.round(edit.zoom * 100) + '%';
+
+  // 撑开滚动区域
+  els.editCanvasWrap.style.setProperty('--z', edit.zoom);
+  cv.style.marginRight = edit.zoom > 1 ? `${edit.canvasW * (edit.zoom - 1)}px` : '0';
+  cv.style.marginBottom = edit.zoom > 1 ? `${edit.canvasH * (edit.zoom - 1)}px` : '0';
+}
+
+/** 重绘编辑画布 */
+function drawEditCanvas() {
+  if (!state.editGrid) return;
+
+  const cols = state.pattern.cols;
+  const rows = state.pattern.rows;
+  const cell = edit.baseCell;
+  const cv = els.editCanvas;
+  const ctx = cv.getContext('2d');
+
+  ctx.save();
+  ctx.setTransform(edit.dpr, 0, 0, edit.dpr, 0, 0);
+  ctx.clearRect(0, 0, edit.canvasW, edit.canvasH);
+
+  // 格子
+  for (let y = 0; y < rows; y++) {
+    const rowOff = y * cols;
+    const py = y * cell;
+    for (let x = 0; x < cols; x++) {
+      const idx = state.editGrid[rowOff + x];
+      const px = x * cell;
+      if (idx < 0) {
+        // 空豆画成浅灰棋盘，方便看出是可填区域
+        ctx.fillStyle = (x + y) % 2 ? '#f5f5f5' : '#fbfbfb';
+        ctx.fillRect(px, py, cell, cell);
+        continue;
+      }
+      ctx.fillStyle = state.palette[idx].hex;
+      ctx.fillRect(px, py, cell, cell);
+    }
+  }
+
+  // 网格线
+  ctx.strokeStyle = 'rgba(58,46,57,.16)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = 0; x <= cols; x++) {
+    const px = Math.round(x * cell) + 0.5;
+    ctx.moveTo(px, 0);
+    ctx.lineTo(px, rows * cell);
+  }
+  for (let y = 0; y <= rows; y++) {
+    const py = Math.round(y * cell) + 0.5;
+    ctx.moveTo(0, py);
+    ctx.lineTo(cols * cell, py);
+  }
+  ctx.stroke();
+
+  // 每 10 格加粗
+  ctx.strokeStyle = 'rgba(58,46,57,.45)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  for (let x = 0; x <= cols; x += 10) {
+    const px = Math.round(x * cell) + 0.5;
+    ctx.moveTo(px, 0);
+    ctx.lineTo(px, rows * cell);
+  }
+  for (let y = 0; y <= rows; y += 10) {
+    const py = Math.round(y * cell) + 0.5;
+    ctx.moveTo(0, py);
+    ctx.lineTo(cols * cell, py);
+  }
+  ctx.stroke();
+
+  // 色号
+  if (cell >= 14) {
+    const fs = Math.min(cell * 0.5, 11);
+    ctx.font = `700 ${fs}px -apple-system, "PingFang SC", Helvetica, Arial, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let y = 0; y < rows; y++) {
+      const rowOff = y * cols;
+      for (let x = 0; x < cols; x++) {
+        const idx = state.editGrid[rowOff + x];
+        if (idx < 0) continue;
+        const c = state.palette[idx];
+        ctx.fillStyle = c.luma > 0.62 ? '#2b2229' : '#ffffff';
+        ctx.fillText(c.code, x * cell + cell / 2, y * cell + cell / 2);
+      }
+    }
+  }
+
+  ctx.restore();
+}
+
+/* 坐标换算：屏幕坐标 → 格子索引 */
+function cellFromEvent(e) {
+  const cv = els.editCanvas;
+  const rect = cv.getBoundingClientRect();
+  const x = (e.clientX - rect.left) / edit.zoom;
+  const y = (e.clientY - rect.top) / edit.zoom;
+
+  const gx = Math.floor(x / edit.baseCell);
+  const gy = Math.floor(y / edit.baseCell);
+  const cols = state.pattern.cols;
+  const rows = state.pattern.rows;
+  if (gx < 0 || gx >= cols || gy < 0 || gy >= rows) return null;
+  return { gx, gy, i: gy * cols + gx };
+}
+
+function pushEditUndo() {
+  edit.undo.push(new Int16Array(state.editGrid));
+  if (edit.undo.length > EDIT_UNDO_LIMIT) edit.undo.shift();
+  edit.redo = [];
+  syncEditUndoButtons();
+}
+
+function syncEditUndoButtons() {
+  els.editUndo.disabled = edit.undo.length === 0;
+  els.editRedo.disabled = edit.redo.length === 0;
+}
+
+/** 在某个格子应用当前工具 */
+function applyToolAt(gx, gy) {
+  const cols = state.pattern.cols;
+  const i = gy * cols + gx;
+
+  if (edit.tool === 'picker') {
+    const v = state.editGrid[i];
+    if (v >= 0) {
+      edit.colorIndex = v;
+      updatePaletteCurrent();
+      buildQuickPalette();
+      toast(`已吸取 ${state.palette[v].code}`);
+    }
+    return false;
+  }
+
+  let newVal;
+  if (edit.tool === 'eraser') newVal = -1;
+  else if (edit.tool === 'brush') newVal = edit.colorIndex;
+  else return false; // fill 单独处理
+
+  if (state.editGrid[i] === newVal) return false;
+  state.editGrid[i] = newVal;
+  return true;
+}
+
+/** 油漆桶：把连通的同色区域整片替换 */
+function floodFill(gx, gy) {
+  const cols = state.pattern.cols;
+  const rows = state.pattern.rows;
+  const target = state.editGrid[gy * cols + gx];
+  const replacement = edit.colorIndex;
+  if (target === replacement) return false;
+
+  const stack = [[gx, gy]];
+  let changed = false;
+
+  while (stack.length) {
+    const [x, y] = stack.pop();
+    if (x < 0 || x >= cols || y < 0 || y >= rows) continue;
+    const i = y * cols + x;
+    if (state.editGrid[i] !== target) continue;
+
+    state.editGrid[i] = replacement;
+    changed = true;
+    stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
+  }
+  return changed;
+}
+
+/* 指针事件 */
+let editPointerDown = false;
+
+els.editCanvas.addEventListener('pointerdown', (e) => {
+  if (!edit.active) return;
+  const c = cellFromEvent(e);
+  if (!c) return;
+
+  e.preventDefault();
+
+  // setPointerCapture 在某些环境下会抛错（如合成事件、指针已释放），
+  // 它只是让拖动更顺滑的增强，失败不该中断绘制。
+  try {
+    els.editCanvas.setPointerCapture(e.pointerId);
+  } catch {
+    /* 忽略：不影响功能 */
+  }
+
+  if (edit.tool === 'picker') {
+    applyToolAt(c.gx, c.gy);
+    drawEditCanvas();
+    return;
+  }
+
+  pushEditUndo();
+  editPointerDown = true;
+
+  if (edit.tool === 'fill') {
+    if (floodFill(c.gx, c.gy)) drawEditCanvas();
+    editPointerDown = false;
+    return;
+  }
+
+  edit.lastCell = { gx: c.gx, gy: c.gy };
+  if (applyToolAt(c.gx, c.gy)) drawEditCanvas();
+});
+
+els.editCanvas.addEventListener('pointermove', (e) => {
+  if (!editPointerDown || !edit.active) return;
+  if (edit.tool !== 'brush' && edit.tool !== 'eraser') return;
+
+  const c = cellFromEvent(e);
+  if (!c) return;
+  if (edit.lastCell && edit.lastCell.gx === c.gx && edit.lastCell.gy === c.gy) return;
+
+  edit.lastCell = { gx: c.gx, gy: c.gy };
+  if (applyToolAt(c.gx, c.gy)) drawEditCanvas();
+});
+
+['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) =>
+  els.editCanvas.addEventListener(ev, () => {
+    editPointerDown = false;
+    edit.lastCell = null;
+  })
+);
+
+/* 工具切换 */
+function syncToolButtons() {
+  document.querySelectorAll('.tool[data-tool]').forEach((b) => {
+    b.classList.toggle('on', b.dataset.tool === edit.tool);
+  });
+  const hints = {
+    brush: '按住图纸拖动查看 · 改色请切回画笔',
+    fill: '点一片区域，整片换成当前颜色',
+    eraser: '涂抹可以擦掉格子，露出底板',
+    picker: '点一个格子吸取它的色号',
+  };
+  els.editHint.textContent = hints[edit.tool] || '';
+}
+
+document.querySelector('.tool-grid').addEventListener('click', (e) => {
+  const btn = e.target.closest('.tool[data-tool]');
+  if (!btn) return;
+  edit.tool = btn.dataset.tool;
+  syncToolButtons();
+});
+
+els.editUndo.addEventListener('click', () => {
+  if (!edit.undo.length) return;
+  edit.redo.push(new Int16Array(state.editGrid));
+  state.editGrid = edit.undo.pop();
+  syncEditUndoButtons();
+  drawEditCanvas();
+});
+
+els.editRedo.addEventListener('click', () => {
+  if (!edit.redo.length) return;
+  edit.undo.push(new Int16Array(state.editGrid));
+  state.editGrid = edit.redo.pop();
+  syncEditUndoButtons();
+  drawEditCanvas();
+});
+
+els.editMirror.addEventListener('click', () => {
+  if (!state.editGrid) return;
+  pushEditUndo();
+  const cols = state.pattern.cols;
+  const rows = state.pattern.rows;
+  const src = state.editGrid;
+  const out = new Int16Array(src.length);
+  for (let y = 0; y < rows; y++) {
+    const off = y * cols;
+    for (let x = 0; x < cols; x++) out[off + (cols - 1 - x)] = src[off + x];
+  }
+  state.editGrid = out;
+  drawEditCanvas();
+  toast('已水平镜像');
+});
+
+/* 缩放 */
+els.editZoomIn.addEventListener('click', () => {
+  edit.zoom = Math.min(4, edit.zoom * 1.35);
+  applyEditZoom();
+});
+els.editZoomOut.addEventListener('click', () => {
+  edit.zoom = Math.max(0.15, edit.zoom / 1.35);
+  applyEditZoom();
+});
+els.editZoomFit.addEventListener('click', fitEditCanvas);
+
+/* 调色条 */
+function updatePaletteCurrent() {
+  if (edit.colorIndex < 0) return;
+  const c = state.palette[edit.colorIndex];
+  els.paletteDot.style.background = c.hex;
+  els.paletteCode.textContent = c.code;
+}
+
+function buildQuickPalette() {
+  // 显示当前图里用到的颜色，方便快速切换
+  const used = state.pattern.usedColors.slice(0, 12);
+  const frag = document.createDocumentFragment();
+  for (const c of used) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'quick-dot' + (c.index === edit.colorIndex ? ' on' : '');
+    b.style.background = c.hex;
+    b.dataset.index = String(c.index);
+    b.title = c.code;
+    frag.appendChild(b);
+  }
+  els.paletteQuick.replaceChildren(frag);
+}
+
+els.paletteQuick.addEventListener('click', (e) => {
+  const b = e.target.closest('.quick-dot');
+  if (!b) return;
+  edit.colorIndex = Number(b.dataset.index);
+  updatePaletteCurrent();
+  buildQuickPalette();
+  // 选色后自动切回画笔
+  edit.tool = 'brush';
+  syncToolButtons();
+});
+
+els.paletteMore.addEventListener('click', openEditPalette);
+
+/** 编辑模式下的完整色卡选择：只改画笔颜色，不动图案 */
+function openEditPalette() {
+  editPaletteMode = true;
+  els.pickerTitle.textContent = '选画笔颜色';
+  els.pickerHint.textContent = '点一个色号作为画笔颜色。';
+  els.pickerSearch.value = '';
+  renderPickerGrid('');
+  els.pickerOverlay.hidden = false;
+  requestAnimationFrame(() => els.pickerSearch.focus());
+}
+
+let editPaletteMode = false;
+
+/* 完成 */
+els.editDone.addEventListener('click', () => exitEditMode(true));
+
 /* ─────────── 事件：上传 ─────────── */
 els.fileInput.addEventListener('change', (e) => {
   const f = e.target.files && e.target.files[0];
@@ -905,6 +1392,8 @@ els.mergeClear.addEventListener('click', clearSelection);
 els.recolorBtn.addEventListener('click', openPicker);
 els.undoBtn.addEventListener('click', undo);
 els.redoBtn.addEventListener('click', redo);
+els.mirrorBtn.addEventListener('click', mirrorHorizontal);
+els.editModeBtn.addEventListener('click', enterEditMode);
 
 /* 调色板弹层 */
 function openPicker() {
@@ -974,13 +1463,25 @@ els.pickerGrid.addEventListener('click', (e) => {
   const btn = e.target.closest('.picker-swatch');
   if (!btn) return;
   const idx = Number(btn.dataset.index);
+  const wasEdit = editPaletteMode;
   closePicker();
+
+  if (wasEdit) {
+    // 编辑模式：只改画笔色
+    edit.colorIndex = idx;
+    updatePaletteCurrent();
+    buildQuickPalette();
+    edit.tool = 'brush';
+    syncToolButtons();
+    return;
+  }
   recolorSelected(idx);
 });
 
 function closePicker() {
   els.pickerOverlay.hidden = true;
   els.pickerGrid.replaceChildren();
+  editPaletteMode = false;
 }
 els.pickerClose.addEventListener('click', closePicker);
 els.pickerCancel.addEventListener('click', closePicker);
@@ -1168,3 +1669,8 @@ function init() {
 }
 
 init();
+
+// 供自动化测试读取内部状态（只读，不影响运行）
+if (typeof window !== 'undefined') {
+  window.__pindou = { state, edit };
+}

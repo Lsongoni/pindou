@@ -602,6 +602,201 @@ input[type="range"]::-moz-range-thumb {
   padding: 24px 0;
 }
 
+/* ───────── 镜像 / 逐格修改入口 ───────── */
+.edit-actions {
+  display: flex;
+  gap: 10px;
+  margin: 0 0 12px;
+}
+.edit-actions .btn {
+  flex: 1;
+  padding: 10px 8px;
+  font-size: 14px;
+}
+
+/* ───────── 逐格修改面板 ───────── */
+.edit-overlay {
+  align-items: stretch;
+  padding: 0;
+  background: rgba(58, 46, 57, .4);
+}
+.edit-panel {
+  width: 100%;
+  max-width: 620px;
+  margin: 0 auto;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--cream);
+  background-image: radial-gradient(var(--cream-deep) 2px, transparent 2px);
+  background-size: 22px 22px;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 12px calc(10px + var(--safe-b));
+}
+
+.edit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  flex: none;
+}
+.edit-head h3 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 900;
+  letter-spacing: 1px;
+}
+.edit-spacer { width: 84px; }
+.btn-done {
+  padding: 9px 20px;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 900;
+  color: #fff;
+  background: var(--green);
+  border: 2.5px solid var(--ink);
+  border-radius: 999px;
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+}
+.btn-done:active { transform: translateY(2px); box-shadow: none; }
+
+.tool-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+  flex: none;
+}
+.tool {
+  padding: 12px 4px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--ink);
+  background: var(--white);
+  border: 2.5px solid var(--ink);
+  border-radius: 14px;
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  transition: transform .08s, box-shadow .08s;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tool:active { transform: translateY(2px); box-shadow: none; }
+.tool.on { background: var(--yellow); }
+.tool:disabled { opacity: .4; box-shadow: none; }
+
+.edit-zoom {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  flex: none;
+}
+.edit-zoom .btn-round { width: 40px; height: 40px; }
+.edit-zoom .btn-round.wide {
+  width: auto;
+  padding: 0 16px;
+  font-size: 14px;
+  font-weight: 900;
+}
+.edit-zoom-val {
+  min-width: 54px;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+.edit-hint {
+  margin: 0 0 8px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-soft);
+  flex: none;
+}
+
+.edit-canvas-wrap {
+  flex: 1;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 3px dashed var(--ink);
+  border-radius: 18px;
+  background: #fff;
+  display: grid;
+  place-items: start;
+  padding: 10px;
+  min-height: 120px;
+}
+#editCanvas {
+  display: block;
+  image-rendering: pixelated;
+  border-radius: 6px;
+  touch-action: none;
+  transform-origin: 0 0;
+}
+
+/* 底部调色条 */
+.palette-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 3px solid var(--ink);
+  border-radius: 20px;
+  background: var(--white);
+  box-shadow: var(--shadow);
+}
+.palette-current {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.palette-dot {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 2.5px solid var(--ink);
+  background: #f4587e;
+}
+.palette-code {
+  font-size: 11px;
+  font-weight: 900;
+  color: var(--ink-soft);
+}
+.palette-quick {
+  flex: 1;
+  display: flex;
+  gap: 7px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 2px;
+}
+.palette-quick::-webkit-scrollbar { display: none; }
+.quick-dot {
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border-radius: 50%;
+  border: 2.5px solid var(--ink);
+  cursor: pointer;
+  padding: 0;
+  transition: transform .1s;
+}
+.quick-dot:active { transform: scale(.9); }
+.quick-dot.on {
+  box-shadow: 0 0 0 3px var(--pink);
+  transform: scale(1.06);
+}
+
 /* 小号分段控件 */
 .seg-sm { margin-bottom: 10px; }
 .seg-sm button { padding: 6px 14px; font-size: 12px; }
