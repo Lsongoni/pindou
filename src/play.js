@@ -25,8 +25,8 @@ export function createPlayMode({ getState, els, toast }) {
     doneCount: 0,
     // 单色筛选，-1 表示不筛选
     filterIndex: -1,
-    // 距离测量的起点（用户点第一颗时记录）
-    measureFrom: null,
+    // 每个色号上一颗被点过的位置，用于计算相对偏移
+    lastByColor: new Map(),
     showGrid: true,
     showCodes: true,
     // 默认开启：拼过的格子变暗，一眼能看出进度
@@ -372,32 +372,24 @@ export function createPlayMode({ getState, els, toast }) {
     }
 
     const code = palette[idx].code;
-    const posText = `第 <b>${c.gy + 1}</b> 行 第 <b>${c.gx + 1}</b> 列 · <b>${code}</b>`;
-
-    /* ── 距离测量：连点两颗同色豆，显示两者的相对距离 ──
-     * 之前的做法是自动跟"上一颗同色豆"比较，但用户下一颗拼哪里
-     * 程序并不知道，那个对比往往没意义。改成由用户自己选两点。 */
-    const prev = play.measureFrom;
-    let distHtml = '';
-
-    if (prev && prev.idx === idx && !(prev.gx === c.gx && prev.gy === c.gy)) {
+    // 计算与上颗同色豆的相对偏移
+    const prev = play.lastByColor.get(idx);
+    let offsetHtml = '';
+    if (prev) {
       const dx = c.gx - prev.gx;
       const dy = c.gy - prev.gy;
-      const parts = [];
-      if (dy !== 0) parts.push(`往${dy > 0 ? '下' : '上'} ${Math.abs(dy)} 格`);
-      if (dx !== 0) parts.push(`往${dx > 0 ? '右' : '左'} ${Math.abs(dx)} 格`);
-      distHtml =
-        ` <span class="dist">↔ 从 <b>${prev.gx + 1},${prev.gy + 1}</b> 到这里：` +
-        `<b>${parts.join(' ')}</b>` +
-        (Math.abs(dx) > 0 && Math.abs(dy) > 0 ? `（横 ${Math.abs(dx)} 竖 ${Math.abs(dy)}）` : '') +
-        `</span>`;
-      // 测量完就清掉，避免影响下一次
-      play.measureFrom = null;
+      if (dx === 0 && dy === 0) {
+        offsetHtml = '<span>（就是这颗）</span>';
+      } else {
+        const parts = [];
+        if (dy !== 0) parts.push(`往${dy > 0 ? '下' : '上'} ${Math.abs(dy)} 格`);
+        if (dx !== 0) parts.push(`往${dx > 0 ? '右' : '左'} ${Math.abs(dx)} 格`);
+        offsetHtml = `<span>距上一颗 <b>${code}</b>：<b>${parts.join(' ')}</b></span>`;
+      }
     } else {
-      // 记为测量起点
-      play.measureFrom = { gx: c.gx, gy: c.gy, idx };
-      distHtml = ` <span class="hint">再次点同一颜色的豆子可测距离</span>`;
+      offsetHtml = `<span>这是第一颗 <b>${code}</b></span>`;
     }
+    play.lastByColor.set(idx, { gx: c.gx, gy: c.gy });
 
     // 切换已拼状态
     const wasDone = play.done[c.i] === 1;
@@ -410,8 +402,12 @@ export function createPlayMode({ getState, els, toast }) {
     }
     saveProgress();
 
+    // 第一段：位置与状态；第二段：相对于上一颗同色豆的偏移
     els.playInfo.innerHTML =
-      `<span>${posText}${wasDone ? '（已恢复）' : '（已标记）'}</span>` + distHtml;
+      `<span>第 <b>${c.gy + 1}</b> 行 第 <b>${c.gx + 1}</b> 列 · <b>${code}</b>` +
+      (wasDone ? '（已恢复）' : '（已标记）') +
+      '</span>' +
+      offsetHtml;
 
     draw();
     if (play.filterIndex >= 0) updateFilterBar();
@@ -493,7 +489,7 @@ export function createPlayMode({ getState, els, toast }) {
     play.active = true;
     play.zoom = 1;
     play.filterIndex = -1;
-    play.measureFrom = null;
+    play.lastByColor.clear();
 
     loadProgress(pattern);
     play.doneCount = 0;
@@ -502,7 +498,7 @@ export function createPlayMode({ getState, els, toast }) {
     }
 
     els.playOverlay.hidden = false;
-    els.playInfo.textContent = '点格子标记已拼 · 点两颗同色豆可看距离';
+    els.playInfo.textContent = '点格子可以标记为已拼，再点一次恢复';
     // 默认收起工具条，让画布占满屏幕
     els.playTools.hidden = true;
     if (els.playToolsToggle) els.playToolsToggle.classList.remove('on');
