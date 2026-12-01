@@ -1,4 +1,4 @@
-﻿/* 拼豆图纸生成器
+/* 拼豆图纸生成器
    像素风 / 星露谷风格
    移动端优先（iPhone 16 主目标）
 
@@ -1354,6 +1354,96 @@ input[type="checkbox"].switch:checked::after { left: 27px; }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
 }
+
+/* ═══════════════════════════════════════════════════════════════
+   平板 / 桌面适配（≥ 900px）
+   ───────────────────────────────────────────────────────────────
+   手机端（< 900px）完全不受影响，沿用单栏布局。
+   宽屏下改为左右双栏：左侧放上传与设置，右侧放画布与用色清单，
+   并且右侧随视口一起变高，减少滚动。
+
+   不改 DOM：用 CSS Grid 让 main 的子元素跨列排布。
+   ═══════════════════════════════════════════════════════════════ */
+
+@media (min-width: 900px) {
+  /* 容器放宽：平板横屏与桌面都有足够空间 */
+  .app {
+    max-width: 1280px;
+    padding: 0 24px;
+  }
+
+  /* 顶栏和步骤条保持单行居中，拉伸到整宽 */
+  .topbar { margin-top: 16px; }
+  .steps { max-width: none; }
+
+  /* 双栏：左窄右宽。左栏放 1、2 步，右栏放第 3 步 */
+  main {
+    display: grid;
+    grid-template-columns: minmax(340px, 420px) minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr auto;
+    gap: 0 24px;
+    align-items: start;
+  }
+
+  /* 卡片按顺序落位：上传 + 设置 在左，结果 在右 */
+  main > .card:nth-of-type(1) { grid-column: 1; grid-row: 1; }
+  main > .card:nth-of-type(2) { grid-column: 1; grid-row: 2; }
+  main > .card:nth-of-type(3) { grid-column: 2; grid-row: 1 / span 3; }
+  main > .footer-note { grid-column: 1 / -1; grid-row: 4; }
+
+  /* 左栏卡片之间保留间距 */
+  main > .card:nth-of-type(1) { margin-bottom: 20px; }
+
+  /* 右侧结果卡加高，让画布能显示更多内容 */
+  #cardResult {
+    margin-bottom: 20px;
+  }
+  #cardResult .canvas-wrap {
+    max-height: min(70vh, 780px);
+  }
+
+  /* 用色清单在宽屏下排三列，一屏能看到更多色号 */
+  #cardResult .legend {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  /* 统计方块也宽一点，数字更舒展 */
+  #cardResult .totals {
+    gap: 12px;
+  }
+
+  /* 预览工具栏在宽屏不需要挤 */
+  #cardResult .preview-toolbar {
+    gap: 12px;
+  }
+
+  /* 上传区的虚线框在左栏窄宽度下保持舒适高度 */
+  .dropzone { padding: 22px 14px 18px; }
+}
+
+/* 超宽屏（≥ 1500px）：左栏再收一点，把空间让给画布 */
+@media (min-width: 1500px) {
+  .app { max-width: 1560px; }
+  main {
+    grid-template-columns: minmax(360px, 440px) minmax(0, 1fr);
+  }
+  #cardResult .canvas-wrap {
+    max-height: min(76vh, 900px);
+  }
+  #cardResult .legend {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* 横向空间不足但高度充裕的情况（如 iPad 竖屏 820px）：
+   仍然单栏，但放宽一点，避免两侧留白过多 */
+@media (min-width: 620px) and (max-width: 899px) {
+  .app { max-width: 720px; }
+  #cardResult .legend {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 
 /* ═══════════════════════════════════════════════════════════════
    像素风主题覆盖层
