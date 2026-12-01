@@ -107,87 +107,235 @@ export function createPlayMode({ getState, els, toast }) {
     play.dpr = Math.min(window.devicePixelRatio || 1, 2);
   }
 
-  function fit() {
-    const wrap = els.playCanvasWrap;
-    const w = wrap.clientWidth - 20;
-    const h = wrap.clientHeight - 20;
-    if (w <= 0) return;
-    const byW = w / play.canvasW;
-    const byH = h > 0 ? h / play.canvasH : Infinity;
-    // 取宽高两方向的最小值，保证整张图完整可见且尽量填满
-    setZoom(Math.min(byW, byH, 8));
-    centerView();
-  }
-
-  /* ─────────── 缩放与平移 ───────────
-   * 用真实尺寸（width/height + 重绘）而不是 CSS transform 缩放。
-   * 之前用 transform+margin 撑开滚动区，导致：
-   *   - 缩放永远从左上角扩出去，看不到当前关注区域
-   *   - 容器滚动范围和实际内容对不上，拖动失效
-   * 现在缩放时按"视口中心那一格"为锚点重算滚动位置，
-   * 并用 pointer 事件实现单指/拖拽平移。
+  /* ─────────── 缩放与平移（iOS 相册式） ───────────
+   *
+   * 参考 iOS 相册 / PhotoSwipe 的手感，要点：
+   *  1. 手指跟手：捏合时内容按手指间距比例实时缩放，无延迟
+   *  2. 锚点正确：以两指中点为不动点，而非左上角
+   *  3. 双指平移：捏合过程中两指整体移动，内容也跟着走
+   *  4. 惯性：松手后按末速度继续滑行并衰减
+   *  5. 橡皮筋：拖到边界有阻尼回弹
+   *  6. 缩放用 CSS transform 交给 GPU，不逐次重绘 canvas
+   *
+   * 内部状态用「平移量 tx/ty + 缩放 scale」描述，
+   * 不再依赖 scrollLeft/scrollTop（滚动容器无法做到跟手与惯性）。
    */
 
-  function setZoom(z, anchor) {
-    const wrap = els.playCanvasWrap;
-    const old = play.zoom;
-    const next = Math.max(0.05, Math.min(8, z));
+  // 当前视图变换
+  play.scale = 1;
+  play.tx = 0;
+  play.ty = 0;
+  play.minScale = 0.1;
+  play.maxScale = 8;
 
-    // 记录缩放前视口中心对应的画布内容坐标（逻辑像素）
-    let cx, cy;
-    if (anchor) {
-      cx = anchor.x;
-      cy = anchor.y;
+  /** 把 scale/tx/ty 应用到画布 */
+  function applyTransform() {
+    const cv = els.playCanvas;
+    // 用 translate + scale，顺序不能反（先平移后缩放）
+    cv.style.transform =
+      `translate3d(${play.tx}px, ${play.ty}px, 0) scale(${play.scale})`;
+    const pct = Math.round(play.scale * 100);
+    if (els.playZoomVal.textContent !== pct + '%') {
+      els.playZoomVal.textContent = pct + '%';
+    }
+  }
+
+  /** 视图可用区域（去掉 padding） */
+  function viewport() {
+    const wrap = els.playCanvasWrap;
+    const pad = 10;
+    return {
+      w: wrap.clientWidth - pad * 2,
+      h: wrap.clientHeight - pad * 2,
+      pad,
+      wrap,
+    };
+  }
+
+  /** 内容在 scale=1 时的基准显示尺寸 */
+  function baseSize() {
+    return { w: play.canvasW, h: play.canvasH };
+  }
+
+  /** 当前缩放下的内容尺寸 */
+  function contentSize() {
+    const b = baseSize();
+    return { w: b.w * play.scale, h: b.h * play.scale };
+  }
+
+  /**
+   * 约束平移量：内容小于视口时居中，大于视口时限制在边界内。
+   * elastic=true 时允许带阻尼地越界（拖动中），false 时硬限制（松手后）。
+   */
+  function clampPan(elastic) {
+    const vp = viewport();
+    const cs = contentSize();
+    const b = baseSize();
+
+    let minX, maxX, minY, maxY;
+    if (cs.w <= vp.w) {
+      minX = maxX = (vp.w - cs.w) / 2;
     } else {
-      cx = old > 0 ? (wrap.scrollLeft + wrap.clientWidth / 2) / old : 0;
-      cy = old > 0 ? (wrap.scrollTop + wrap.clientHeight / 2) / old : 0;
+      minX = vp.w - cs.w;
+      maxX = 0;
+    }
+    if (cs.h <= vp.h) {
+      minY = maxY = (vp.h - cs.h) / 2;
+    } else {
+      minY = vp.h - cs.h;
+      maxY = 0;
     }
 
-    const changed = Math.abs(next - old) > 1e-4;
-    play.zoom = next;
-    els.playZoomVal.textContent = Math.round(next * 100) + '%';
+    if (elastic) {
+      // 越界时按 1/3 阻尼，产生橡皮筋手感
+      if (play.tx > maxX) play.tx = maxX + (play.tx - maxX) / 3;
+      else if (play.tx < minX) play.tx = minX - (minX - play.tx) / 3;
+      if (play.ty > maxY) play.ty = maxY + (play.ty - maxY) / 3;
+      else if (play.ty < minY) play.ty = minY - (minY - play.ty) / 3;
+    } else {
+      play.tx = Math.max(minX, Math.min(maxX, play.tx));
+      play.ty = Math.max(minY, Math.min(maxY, play.ty));
+    }
+  }
 
-    if (!changed) {
-      // 缩放没变也要保证尺寸正确（首次进入时 canvas 可能还没设定尺寸）
-      applySize();
-      draw();
+  /** 以视口内某点 (px,py) 为锚点缩放到 nextScale */
+  function zoomAt(nextScale, px, py, elastic) {
+    const vp = viewport();
+    const s0 = play.scale;
+    const s1 = Math.max(play.minScale, Math.min(play.maxScale, nextScale));
+    if (Math.abs(s1 - s0) < 1e-6) return;
+
+    // 锚点在内容坐标系中的位置保持不变：
+    // 内容坐标 = (屏幕坐标 - 平移量) / 缩放
+    const cx = (px - vp.pad - play.tx) / s0;
+    const cy = (py - vp.pad - play.ty) / s0;
+
+    play.scale = s1;
+    play.tx = px - vp.pad - cx * s1;
+    play.ty = py - vp.pad - cy * s1;
+
+    clampPan(elastic);
+    applyTransform();
+  }
+
+  /** 适应窗口 */
+  function fit() {
+    const vp = viewport();
+    const b = baseSize();
+    if (vp.w <= 0 || vp.h <= 0) return;
+
+    stopInertia();
+    const s = Math.min(vp.w / b.w, vp.h / b.h);
+    play.scale = Math.max(play.minScale, Math.min(play.maxScale, s));
+    play.minScale = Math.min(play.scale * 0.5, 0.5);
+
+    const cs = contentSize();
+    play.tx = (vp.w - cs.w) / 2;
+    play.ty = (vp.h - cs.h) / 2;
+    applyTransform();
+  }
+
+  /* ── 惯性滑行 ── */
+  let inertiaRaf = 0;
+  let vx = 0;
+  let vy = 0;
+
+  /** 只停止动画帧，不清零速度（供 startInertia 使用） */
+  function cancelInertiaRaf() {
+    if (inertiaRaf) cancelAnimationFrame(inertiaRaf);
+    inertiaRaf = 0;
+  }
+
+  function stopInertia() {
+    cancelInertiaRaf();
+    vx = 0;
+    vy = 0;
+  }
+
+  function startInertia() {
+    // 注意：这里不能调用 stopInertia()，那会把刚记录的速度清掉
+    cancelInertiaRaf();
+
+    // 速度过小就不做惯性了
+    if (Math.hypot(vx, vy) < 0.15) {
+      snapBack();
       return;
     }
 
-    applySize();
-    draw();
+    const step = () => {
+      // 摩擦衰减：0.95 接近 iOS 手感
+      vx *= 0.95;
+      vy *= 0.95;
+      play.tx += vx * 16;
+      play.ty += vy * 16;
 
-    // 让刚才那个内容点仍然停在视口中心
-    wrap.scrollLeft = cx * next - wrap.clientWidth / 2;
-    wrap.scrollTop = cy * next - wrap.clientHeight / 2;
+      const before = { x: play.tx, y: play.ty };
+      clampPan(true);
+      // 橡皮筋把位置拉回来了 → 触底反弹
+      if (Math.abs(play.tx - before.x) > 0.5 || Math.abs(play.ty - before.y) > 0.5) {
+        vx *= 0.6;
+        vy *= 0.6;
+      }
+
+      applyTransform();
+
+      if (Math.hypot(vx, vy) < 0.15) {
+        inertiaRaf = 0;
+        snapBack();
+        return;
+      }
+      inertiaRaf = requestAnimationFrame(step);
+    };
+    inertiaRaf = requestAnimationFrame(step);
   }
 
-  /** 按当前 zoom 设置画布的实际显示尺寸 */
-  function applySize() {
-    const cv = els.playCanvas;
-    cv.style.width = Math.round(play.canvasW * play.zoom) + 'px';
-    cv.style.height = Math.round(play.canvasH * play.zoom) + 'px';
-    cv.style.transform = 'none';
-    // margin 由 centerView 维护，这里只在内容超出时清零
-    const wrap = els.playCanvasWrap;
-    const overflowX = play.canvasW * play.zoom > wrap.clientWidth - 20;
-    const overflowY = play.canvasH * play.zoom > wrap.clientHeight - 20;
-    if (overflowX) cv.style.marginLeft = '0';
-    if (overflowY) cv.style.marginTop = '0';
+  /** 松手后平滑回到合法边界 */
+  function snapBack() {
+    const vp = viewport();
+    const cs = contentSize();
+    let targetX, targetY;
+    if (cs.w <= vp.w) targetX = (vp.w - cs.w) / 2;
+    else targetX = Math.max(vp.w - cs.w, Math.min(0, play.tx));
+    if (cs.h <= vp.h) targetY = (vp.h - cs.h) / 2;
+    else targetY = Math.max(vp.h - cs.h, Math.min(0, play.ty));
+
+    const dx = targetX - play.tx;
+    const dy = targetY - play.ty;
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) {
+      play.tx = targetX;
+      play.ty = targetY;
+      applyTransform();
+      return;
+    }
+
+    const t0 = performance.now();
+    const dur = 260;
+    const fromX = play.tx;
+    const fromY = play.ty;
+
+    const anim = (now) => {
+      const k = Math.min(1, (now - t0) / dur);
+      // easeOutCubic
+      const e = 1 - Math.pow(1 - k, 3);
+      play.tx = fromX + dx * e;
+      play.ty = fromY + dy * e;
+      applyTransform();
+      if (k < 1) requestAnimationFrame(anim);
+    };
+    requestAnimationFrame(anim);
+  }
+
+  /** 兼容旧调用：按中心缩放 */
+  function setZoom(z) {
+    const vp = viewport();
+    zoomAt(z, vp.pad + vp.w / 2, vp.pad + vp.h / 2, false);
+    clampPan(false);
+    applyTransform();
   }
 
   function centerView() {
-    const wrap = els.playCanvasWrap;
-    const cv = els.playCanvas;
-    const cw = play.canvasW * play.zoom;
-    const ch = play.canvasH * play.zoom;
-    // 内容比容器小时用 margin 居中；否则 margin 归零，保证滚动范围正确
-    const mx = Math.max(0, (wrap.clientWidth - 20 - cw) / 2);
-    const my = Math.max(0, (wrap.clientHeight - 20 - ch) / 2);
-    cv.style.marginLeft = Math.round(mx) + 'px';
-    cv.style.marginTop = Math.round(my) + 'px';
-    wrap.scrollLeft = Math.max(0, (cw - wrap.clientWidth) / 2);
-    wrap.scrollTop = Math.max(0, (ch - wrap.clientHeight) / 2);
+    clampPan(false);
+    applyTransform();
   }
 
   /* ─────────── 绘制 ─────────── */
@@ -198,24 +346,24 @@ export function createPlayMode({ getState, els, toast }) {
 
     const cols = pattern.cols;
     const rows = pattern.rows;
-    // 格子尺寸随缩放变化：画布分辨率保持恒定，只改显示尺寸会造成模糊，
-    // 所以按 zoom 重新计算每格像素数，画布随之重设分辨率。
-    const cell = play.baseCell * play.zoom;
+    // 关键改变：画布按固定基准分辨率渲染一次，缩放完全交给 CSS transform。
+    // 之前每次缩放都重设 canvas 尺寸并全量重绘，是手感卡的根源。
+    const cell = play.baseCell;
     const cssW = cols * cell;
     const cssH = rows * cell;
     const dpr = play.dpr;
 
     const cv = els.playCanvas;
-    // 分辨率上限保护，避免极高倍缩放时超出 canvas 尺寸限制
-    const maxPx = 8000;
-    const pxW = Math.min(Math.round(cssW * dpr), maxPx);
-    const pxH = Math.min(Math.round(cssH * dpr), maxPx);
+    const pxW = Math.min(Math.round(cssW * dpr), 8000);
+    const pxH = Math.min(Math.round(cssH * dpr), 8000);
     if (cv.width !== pxW || cv.height !== pxH) {
       cv.width = pxW;
       cv.height = pxH;
     }
-    cv.style.width = Math.round(cssW) + 'px';
-    cv.style.height = Math.round(cssH) + 'px';
+    // 显示尺寸固定为基准尺寸，由 transform 负责缩放
+    cv.style.width = cssW + 'px';
+    cv.style.height = cssH + 'px';
+    cv.style.transformOrigin = '0 0';
 
     const ctx = cv.getContext('2d');
     const scaleX = pxW / cssW;
@@ -228,7 +376,6 @@ export function createPlayMode({ getState, els, toast }) {
     ctx.fillRect(0, 0, cssW, cssH);
 
     const dimOn = play.filterIndex >= 0;
-    play.renderCell = cell;
 
     for (let y = 0; y < rows; y++) {
       const rowOff = y * cols;
@@ -259,7 +406,6 @@ export function createPlayMode({ getState, els, toast }) {
 
         // 已拼标记
         if (isDone && play.dimDone) {
-          // 变暗 + 斜线，让"已拼"一眼可辨
           ctx.fillStyle = 'rgba(30, 24, 16, .82)';
           ctx.fillRect(px, py, cell, cell);
         }
@@ -347,9 +493,10 @@ export function createPlayMode({ getState, els, toast }) {
 
   function cellFromEvent(e) {
     const cv = els.playCanvas;
+    // getBoundingClientRect 返回的是 transform 之后的屏幕尺寸，
+    // 用它推实际格子大小，缩放后依然准确
     const rect = cv.getBoundingClientRect();
-    // 画布显示尺寸 = cols*baseCell*zoom，直接用实际 cell 换算
-    const cell = play.baseCell * play.zoom;
+    const cell = rect.width / getState().pattern.cols;
     const gx = Math.floor((e.clientX - rect.left) / cell);
     const gy = Math.floor((e.clientY - rect.top) / cell);
     const { pattern } = getState();
@@ -487,7 +634,9 @@ export function createPlayMode({ getState, els, toast }) {
     if (!pattern) return;
 
     play.active = true;
-    play.zoom = 1;
+    play.scale = 1;
+    play.tx = 0;
+    play.ty = 0;
     play.filterIndex = -1;
     play.lastByColor.clear();
 
@@ -534,8 +683,8 @@ export function createPlayMode({ getState, els, toast }) {
 
   /* ─────────── 事件绑定 ─────────── */
 
-  els.playZoomIn.addEventListener('click', () => setZoom(play.zoom * 1.3));
-  els.playZoomOut.addEventListener('click', () => setZoom(play.zoom / 1.3));
+  els.playZoomIn.addEventListener('click', () => setZoom(play.scale * 1.3));
+  els.playZoomOut.addEventListener('click', () => setZoom(play.scale / 1.3));
   els.playFit.addEventListener('click', fit);
   document.querySelectorAll('.tg[data-play]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -571,60 +720,71 @@ export function createPlayMode({ getState, els, toast }) {
   });
 
   /* ─────────── 手势：单指平移 / 双指缩放 / 点选 ───────────
-   * 用 pointer 事件统一处理鼠标和触摸。
-   * 关键：点击与拖动的区分靠位移阈值（8px），
-   * 超过阈值就判定为拖动，不触发标记。
+   * 参考 iOS 相册：
+   *  - 单指拖动 1:1 跟手，松手带惯性
+   *  - 双指捏合时，内容跟随两指中点平移，并按间距比例缩放
+   *  - 拖动中允许橡皮筋越界，松手回弹
+   *  - 8px 位移阈值区分点击与拖动
    */
 
   const wrap = els.playCanvasWrap;
   const pointers = new Map(); // pointerId -> {x, y}
   let dragging = false;
   let moved = false;
-  let startScroll = { left: 0, top: 0 };
-  let startCenter = { x: 0, y: 0 };
-  let pinchStartDist = 0;
-  let pinchStartZoom = 1;
-  let lastTapAt = 0;
+  let gestureStart = null; // {tx, ty, scale, dist, midX, midY}
+  let lastMove = null; // {x, y, t}
+  let lastTapTime = 0;
 
   const DRAG_THRESHOLD = 8;
 
-  function pointerList() {
+  function pts() {
     return [...pointers.values()];
   }
 
-  function twoFingerDist() {
-    const a = pointerList();
+  function fingerDist() {
+    const a = pts();
     if (a.length < 2) return 0;
     return Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
   }
 
-  function twoFingerMid() {
-    const a = pointerList();
-    const rect = els.playCanvas.getBoundingClientRect();
-    // 相对画布内容的逻辑坐标（未缩放）
-    const cell = play.baseCell * play.zoom;
-    return {
-      x: (a[0].x + a[1].x) / 2 - rect.left,
-      y: (a[0].y + a[1].y) / 2 - rect.top,
+  function fingerMid() {
+    const a = pts();
+    if (a.length < 2) return { x: a[0].x, y: a[0].y };
+    return { x: (a[0].x + a[1].x) / 2, y: (a[0].y + a[1].y) / 2 };
+  }
+
+  /** 记录一次手势的起始状态（单指/双指共用） */
+  function captureGestureStart() {
+    const vp = viewport();
+    const mid = fingerMid();
+    gestureStart = {
+      tx: play.tx,
+      ty: play.ty,
+      scale: play.scale,
+      dist: fingerDist(),
+      midX: mid.x - vp.wrap.getBoundingClientRect().left - vp.pad,
+      midY: mid.y - vp.wrap.getBoundingClientRect().top - vp.pad,
     };
   }
 
   wrap.addEventListener('pointerdown', (e) => {
     if (!play.active) return;
-    // 只处理落在画布上的按下
-    if (e.target !== els.playCanvas) return;
+    if (e.target !== els.playCanvas && !wrap.contains(e.target)) return;
+
+    stopInertia();
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (pointers.size === 1) {
       dragging = true;
       moved = false;
-      startScroll = { left: wrap.scrollLeft, top: wrap.scrollTop };
-      startCenter = { x: e.clientX, y: e.clientY };
-    } else if (pointers.size === 2) {
-      pinchStartDist = twoFingerDist();
-      pinchStartZoom = play.zoom;
-      moved = true; // 双指必然不是点击
+      lastMove = { x: e.clientX, y: e.clientY, t: performance.now() };
+      vx = 0;
+      vy = 0;
     }
+    // 单指或双指都记录起点，切换时也重新记录避免跳变
+    captureGestureStart();
+    if (pointers.size >= 2) moved = true;
+
     try { els.playCanvas.setPointerCapture(e.pointerId); } catch {}
   });
 
@@ -632,29 +792,72 @@ export function createPlayMode({ getState, els, toast }) {
     if (!play.active || !pointers.has(e.pointerId)) return;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-    if (pointers.size >= 2) {
-      // 双指缩放：以两指中点为锚
-      const d = twoFingerDist();
-      if (pinchStartDist > 0) {
-        const target = pinchStartZoom * (d / pinchStartDist);
-        const mid = twoFingerMid();
-        setZoom(target, { x: mid.x / play.zoom, y: mid.y / play.zoom });
+    const now = performance.now();
+
+    if (pointers.size >= 2 && gestureStart) {
+      const dist = fingerDist();
+      if (gestureStart.dist > 0 && dist > 0) {
+        const ratio = dist / gestureStart.dist;
+        const targetScale = Math.max(
+          play.minScale,
+          Math.min(play.maxScale, gestureStart.scale * ratio)
+        );
+
+        // 以手势起点时双指中点对应的内容位置为不动点
+        const s0 = gestureStart.scale;
+        const cx = (gestureStart.midX - gestureStart.tx) / s0;
+        const cy = (gestureStart.midY - gestureStart.ty) / s0;
+
+        const vp = viewport();
+        const mid = fingerMid();
+        const curX = mid.x - vp.wrap.getBoundingClientRect().left - vp.pad;
+        const curY = mid.y - vp.wrap.getBoundingClientRect().top - vp.pad;
+
+        play.scale = targetScale;
+        // 双指整体移动时内容跟随，同时保持不动点
+        play.tx = curX - cx * targetScale;
+        play.ty = curY - cy * targetScale;
+
+        clampPan(true);
+        applyTransform();
       }
       e.preventDefault();
       return;
     }
 
-    if (!dragging) return;
-    const dx = e.clientX - startCenter.x;
-    const dy = e.clientY - startCenter.y;
+    if (!dragging || !gestureStart) return;
+
+    // gestureStart.midX/midY 已是「视口内坐标」（已减去 rect 和 padding），
+    // 这里同样换算，避免重复减 rect 导致位移算错
+    const vp = viewport();
+    const rect = vp.wrap.getBoundingClientRect();
+    const curX = e.clientX - rect.left - vp.pad;
+    const curY = e.clientY - rect.top - vp.pad;
+    const dx = curX - gestureStart.midX;
+    const dy = curY - gestureStart.midY;
 
     if (!moved && Math.hypot(dx, dy) > DRAG_THRESHOLD) moved = true;
+    if (!moved) return;
 
-    if (moved) {
-      wrap.scrollLeft = startScroll.left - dx;
-      wrap.scrollTop = startScroll.top - dy;
-      e.preventDefault();
+    // 单指 1:1 跟手
+    play.tx = gestureStart.tx + dx;
+    play.ty = gestureStart.ty + dy;
+    clampPan(true);
+    applyTransform();
+
+    // 追踪速度用于惯性：用最近两次 move 的时间差算瞬时速度
+    if (lastMove) {
+      const dt = now - lastMove.t;
+      if (dt > 0 && dt < 200) {
+        // 与已有速度做平滑，避免抖动
+        const nvx = (e.clientX - lastMove.x) / dt;
+        const nvy = (e.clientY - lastMove.y) / dt;
+        vx = vx * 0.4 + nvx * 0.6;
+        vy = vy * 0.4 + nvy * 0.6;
+      }
     }
+    lastMove = { x: e.clientX, y: e.clientY, t: now };
+    e.preventDefault();
   });
 
   const endPointer = (e) => {
@@ -663,19 +866,25 @@ export function createPlayMode({ getState, els, toast }) {
     pointers.delete(e.pointerId);
 
     if (wasSingle && !moved && dragging) {
-      // 判定为点击：标记格子
-      handleTap(e);
+      // 判定为点击（需与上一次点击相隔一定时间，避免双指误触）
+      const now = performance.now();
+      if (now - lastTapTime > 60) {
+        lastTapTime = now;
+        handleTap(e);
+      }
     }
 
     if (pointers.size === 0) {
       dragging = false;
+      if (moved) startInertia();
+      else snapBack();
       moved = false;
+      gestureStart = null;
+      lastMove = null;
     } else if (pointers.size === 1) {
-      // 从双指回到单指，重置拖动起点避免跳变
-      const a = pointerList()[0];
-      startCenter = { x: a.x, y: a.y };
-      startScroll = { left: wrap.scrollLeft, top: wrap.scrollTop };
+      // 双指变单指：重设起点，避免跳变
       moved = true;
+      captureGestureStart();
     }
   };
 
@@ -685,10 +894,27 @@ export function createPlayMode({ getState, els, toast }) {
     if (pointers.has(e.pointerId) && pointers.size === 1) endPointer(e);
   });
 
+  // 双击缩放（iOS 相册常见交互）
+  els.playCanvas.addEventListener('dblclick', (e) => {
+    if (!play.active) return;
+    const vp = viewport();
+    const rect = vp.wrap.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    const fitScale = Math.min(vp.w / baseSize().w, vp.h / baseSize().h);
+    // 已接近适应比例就放大到 2.5 倍，否则回到适应
+    const target = play.scale > fitScale * 1.4 ? fitScale : Math.min(play.maxScale, fitScale * 2.5);
+    zoomAt(target, px, py, false);
+    snapBack();
+  });
+
   // 阻止容器内的双指默认手势（页面缩放），保证画布手势生效
   wrap.addEventListener('touchmove', (e) => {
     if (play.active && e.touches.length >= 2) e.preventDefault();
   }, { passive: false });
+  wrap.addEventListener('gesturestart', (e) => e.preventDefault());
+  wrap.addEventListener('gesturechange', (e) => e.preventDefault());
+  wrap.addEventListener('gestureend', (e) => e.preventDefault());
 
   return { play, enter, exit, isActive: () => play.active };
 }

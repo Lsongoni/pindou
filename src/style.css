@@ -1058,8 +1058,9 @@ input[type="range"]::-moz-range-thumb {
 /* 画布 */
 .play-canvas-wrap {
   flex: 1;
-  overflow: auto;
-  -webkit-overflow-scrolling: touch;
+  /* 不再用滚动容器：缩放手势由 JS 用 transform 实现，
+     滚动容器无法做到跟手与惯性 */
+  overflow: hidden;
   border: 4px solid var(--ink);
   border-radius: 2px;
   background: #fff;
@@ -1067,20 +1068,24 @@ input[type="range"]::-moz-range-thumb {
   display: block;
   padding: 10px;
   min-height: 140px;
-  /* 手势全部交给 JS 处理：单指拖动平移、双指缩放 */
   touch-action: none;
   position: relative;
+  contain: layout paint;
 }
 #playCanvas {
   display: block;
   image-rendering: pixelated;
   border-radius: 2px;
-  /* 画布尺寸由 JS 按 zoom 设定，不再用 transform 缩放 */
-  transform: none;
+  /* 缩放/平移完全由 transform 驱动，GPU 合成，不重绘 */
+  transform-origin: 0 0;
+  will-change: transform;
   cursor: grab;
   user-select: none;
   -webkit-user-drag: none;
-  /* 居中由 JS 设置的 margin 完成（见 centerView） */
+  -webkit-touch-callout: none;
+  position: absolute;
+  top: 10px;
+  left: 10px;
 }
 #playCanvas:active { cursor: grabbing; }
 
