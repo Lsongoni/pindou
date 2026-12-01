@@ -11,6 +11,7 @@ import {
   DEFAULT_ADJUST,
 } from './engine.js';
 import { drawPattern, exportSheet, makeGeom } from './render.js';
+import { createPlayMode } from './play.js';
 
 /* ─────────── 元素 ─────────── */
 const $ = (id) => document.getElementById(id);
@@ -93,6 +94,24 @@ const els = {
   redoBtn: $('redoBtn'),
   mirrorBtn: $('mirrorBtn'),
   editModeBtn: $('editModeBtn'),
+  playBtn: $('playBtn'),
+
+  playOverlay: $('playOverlay'),
+  playCanvas: $('playCanvas'),
+  playCanvasWrap: $('playCanvasWrap'),
+  playClose: $('playClose'),
+  playProgress: $('playProgress'),
+  playZoomIn: $('playZoomIn'),
+  playZoomOut: $('playZoomOut'),
+  playFit: $('playFit'),
+  playZoomVal: $('playZoomVal'),
+  playInfo: $('playInfo'),
+  playFilter: $('playFilter'),
+  playFilterDot: $('playFilterDot'),
+  playFilterCode: $('playFilterCode'),
+  playFilterCount: $('playFilterCount'),
+  playFilterClear: $('playFilterClear'),
+  playPalette: $('playPalette'),
 
   editOverlay: $('editOverlay'),
   editCanvas: $('editCanvas'),
@@ -246,6 +265,7 @@ function clearImage() {
   els.savePng.disabled = true;
   els.mirrorBtn.disabled = true;
   els.editModeBtn.disabled = true;
+  els.playBtn.disabled = true;
   els.totalBeads.textContent = '—';
   els.totalColors.textContent = '—';
   els.gridSize.textContent = '—';
@@ -439,6 +459,7 @@ function regenerate() {
   els.savePng.disabled = false;
   els.mirrorBtn.disabled = false;
   els.editModeBtn.disabled = false;
+  els.playBtn.disabled = false;
 
   applyPattern(pattern);
 
@@ -1589,6 +1610,14 @@ els.redoBtn.addEventListener('click', redo);
 els.mirrorBtn.addEventListener('click', mirrorHorizontal);
 els.editModeBtn.addEventListener('click', enterEditMode);
 
+/* 拼豆模式：全屏边看边拼 */
+const playMode = createPlayMode({
+  getState: () => ({ pattern: state.pattern, palette: state.palette, state }),
+  els,
+  toast,
+});
+els.playBtn.addEventListener('click', () => playMode.enter());
+
 /* 调色板弹层 */
 function openPicker() {
   if (!state.palette || !state.selected.size) return;
@@ -1879,5 +1908,5 @@ init();
 
 // 供自动化测试读取内部状态（只读，不影响运行）
 if (typeof window !== 'undefined') {
-  window.__pindou = { state, edit };
+  window.__pindou = { state, edit, play: playMode.play };
 }

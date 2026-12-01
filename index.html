@@ -198,6 +198,10 @@
         <button type="button" class="btn btn-blue small" id="editModeBtn" disabled>✏️ 逐格修改</button>
       </div>
 
+      <div class="edit-actions">
+        <button type="button" class="btn btn-green small" id="playBtn" disabled>🧩 拼豆模式（边看边拼）</button>
+      </div>
+
       <div class="canvas-wrap" id="canvasWrap">
         <div class="canvas-holder" id="canvasHolder">
           <canvas id="stage"></canvas>
@@ -364,6 +368,50 @@
     <div class="sheet-actions">
       <button class="btn btn-ghost" id="bgPickCancel" type="button">取消</button>
     </div>
+  </div>
+</div>
+
+<!-- 拼豆模式：全屏边看边拼 -->
+<div class="overlay play-overlay" id="playOverlay" hidden>
+  <div class="play-panel">
+    <div class="play-head">
+      <button type="button" class="btn-done" id="playClose">✓ 完成</button>
+      <h3>拼豆模式</h3>
+      <span class="play-progress" id="playProgress">0%</span>
+    </div>
+
+    <div class="play-tools">
+      <div class="play-zoom">
+        <button class="btn-round" id="playZoomOut" type="button" aria-label="缩小">−</button>
+        <span class="play-zoom-val" id="playZoomVal">100%</span>
+        <button class="btn-round" id="playZoomIn" type="button" aria-label="放大">+</button>
+        <button class="btn-round wide" id="playFit" type="button">适应</button>
+      </div>
+      <div class="play-toggles">
+        <button type="button" class="tg on" data-play="grid">网格</button>
+        <button type="button" class="tg on" data-play="codes">色号</button>
+        <button type="button" class="tg on" data-play="dim">已拼变暗</button>
+      </div>
+    </div>
+
+    <!-- 当前选中的颜色筛选条 -->
+    <div class="play-filter" id="playFilter" hidden>
+      <span class="play-filter-label">只看</span>
+      <span class="play-filter-dot" id="playFilterDot"></span>
+      <b id="playFilterCode">—</b>
+      <span class="play-filter-count" id="playFilterCount"></span>
+      <button type="button" class="link-mini" id="playFilterClear">显示全部</button>
+    </div>
+
+    <!-- 坐标 / 计数提示 -->
+    <div class="play-info" id="playInfo">点格子可以标记为已拼</div>
+
+    <div class="play-canvas-wrap" id="playCanvasWrap">
+      <canvas id="playCanvas"></canvas>
+    </div>
+
+    <!-- 底部快捷色板 -->
+    <div class="play-palette" id="playPalette"></div>
   </div>
 </div>
 
