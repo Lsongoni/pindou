@@ -371,16 +371,18 @@
   </div>
 </div>
 
-<!-- 拼豆模式：全屏边看边拼 -->
+<!-- 拼豆模式：全屏看图画 -->
 <div class="overlay play-overlay" id="playOverlay" hidden>
   <div class="play-panel">
+    <!-- 顶部：只留必要信息，尽量省空间 -->
     <div class="play-head">
-      <button type="button" class="btn-done" id="playClose">✓ 完成</button>
-      <h3>拼豆模式</h3>
+      <button type="button" class="btn-done small" id="playClose">✓ 完成</button>
       <span class="play-progress" id="playProgress">0%</span>
+      <button type="button" class="play-btn-icon" id="playToolsToggle" aria-label="工具">⚙</button>
     </div>
 
-    <div class="play-tools">
+    <!-- 工具条：可收起，收起后只剩画布 -->
+    <div class="play-tools" id="playTools">
       <div class="play-zoom">
         <button class="btn-round" id="playZoomOut" type="button" aria-label="缩小">−</button>
         <span class="play-zoom-val" id="playZoomVal">100%</span>
@@ -394,17 +396,8 @@
       </div>
     </div>
 
-    <!-- 当前选中的颜色筛选条 -->
-    <div class="play-filter" id="playFilter" hidden>
-      <span class="play-filter-label">只看</span>
-      <span class="play-filter-dot" id="playFilterDot"></span>
-      <b id="playFilterCode">—</b>
-      <span class="play-filter-count" id="playFilterCount"></span>
-      <button type="button" class="link-mini" id="playFilterClear">显示全部</button>
-    </div>
-
-    <!-- 坐标 / 计数提示 -->
-    <div class="play-info" id="playInfo">点格子可以标记为已拼</div>
+    <!-- 坐标 / 计数提示：单行，占位小 -->
+    <div class="play-info" id="playInfo">点格子标记已拼 · 点两颗同色豆可看距离</div>
 
     <div class="play-canvas-wrap" id="playCanvasWrap">
       <canvas id="playCanvas"></canvas>

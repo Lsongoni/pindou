@@ -25,8 +25,8 @@ export function createPlayMode({ getState, els, toast }) {
     doneCount: 0,
     // 单色筛选，-1 表示不筛选
     filterIndex: -1,
-    // 每个色号上一颗被点过的位置，用于计算相对偏移
-    lastByColor: new Map(),
+    // 距离测量的起点（用户点第一颗时记录）
+    measureFrom: null,
     showGrid: true,
     showCodes: true,
     // 默认开启：拼过的格子变暗，一眼能看出进度
@@ -101,37 +101,93 @@ export function createPlayMode({ getState, els, toast }) {
   function prepare() {
     const { pattern } = getState();
     play.baseCell = 20;
+    // 基准逻辑尺寸（未缩放），实际画布分辨率在 draw() 里按 zoom 计算
     play.canvasW = pattern.cols * play.baseCell;
     play.canvasH = pattern.rows * play.baseCell;
-
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    play.dpr = dpr;
-    const cv = els.playCanvas;
-    cv.width = Math.round(play.canvasW * dpr);
-    cv.height = Math.round(play.canvasH * dpr);
-    cv.style.width = play.canvasW + 'px';
-    cv.style.height = play.canvasH + 'px';
+    play.dpr = Math.min(window.devicePixelRatio || 1, 2);
   }
 
   function fit() {
     const wrap = els.playCanvasWrap;
-    const w = wrap.clientWidth - 24;
-    const h = wrap.clientHeight - 24;
+    const w = wrap.clientWidth - 20;
+    const h = wrap.clientHeight - 20;
     if (w <= 0) return;
     const byW = w / play.canvasW;
     const byH = h > 0 ? h / play.canvasH : Infinity;
-    play.zoom = Math.max(0.1, Math.min(byW, byH, 4));
-    applyZoom();
+    // 取宽高两方向的最小值，保证整张图完整可见且尽量填满
+    setZoom(Math.min(byW, byH, 8));
+    centerView();
   }
 
-  function applyZoom() {
+  /* ─────────── 缩放与平移 ───────────
+   * 用真实尺寸（width/height + 重绘）而不是 CSS transform 缩放。
+   * 之前用 transform+margin 撑开滚动区，导致：
+   *   - 缩放永远从左上角扩出去，看不到当前关注区域
+   *   - 容器滚动范围和实际内容对不上，拖动失效
+   * 现在缩放时按"视口中心那一格"为锚点重算滚动位置，
+   * 并用 pointer 事件实现单指/拖拽平移。
+   */
+
+  function setZoom(z, anchor) {
+    const wrap = els.playCanvasWrap;
+    const old = play.zoom;
+    const next = Math.max(0.05, Math.min(8, z));
+
+    // 记录缩放前视口中心对应的画布内容坐标（逻辑像素）
+    let cx, cy;
+    if (anchor) {
+      cx = anchor.x;
+      cy = anchor.y;
+    } else {
+      cx = old > 0 ? (wrap.scrollLeft + wrap.clientWidth / 2) / old : 0;
+      cy = old > 0 ? (wrap.scrollTop + wrap.clientHeight / 2) / old : 0;
+    }
+
+    const changed = Math.abs(next - old) > 1e-4;
+    play.zoom = next;
+    els.playZoomVal.textContent = Math.round(next * 100) + '%';
+
+    if (!changed) {
+      // 缩放没变也要保证尺寸正确（首次进入时 canvas 可能还没设定尺寸）
+      applySize();
+      draw();
+      return;
+    }
+
+    applySize();
+    draw();
+
+    // 让刚才那个内容点仍然停在视口中心
+    wrap.scrollLeft = cx * next - wrap.clientWidth / 2;
+    wrap.scrollTop = cy * next - wrap.clientHeight / 2;
+  }
+
+  /** 按当前 zoom 设置画布的实际显示尺寸 */
+  function applySize() {
     const cv = els.playCanvas;
-    cv.style.transform = play.zoom === 1 ? 'none' : `scale(${play.zoom})`;
-    cv.style.transformOrigin = '0 0';
-    els.playZoomVal.textContent = Math.round(play.zoom * 100) + '%';
-    // 撑开滚动区域
-    cv.style.marginRight = play.zoom > 1 ? `${play.canvasW * (play.zoom - 1)}px` : '0';
-    cv.style.marginBottom = play.zoom > 1 ? `${play.canvasH * (play.zoom - 1)}px` : '0';
+    cv.style.width = Math.round(play.canvasW * play.zoom) + 'px';
+    cv.style.height = Math.round(play.canvasH * play.zoom) + 'px';
+    cv.style.transform = 'none';
+    // margin 由 centerView 维护，这里只在内容超出时清零
+    const wrap = els.playCanvasWrap;
+    const overflowX = play.canvasW * play.zoom > wrap.clientWidth - 20;
+    const overflowY = play.canvasH * play.zoom > wrap.clientHeight - 20;
+    if (overflowX) cv.style.marginLeft = '0';
+    if (overflowY) cv.style.marginTop = '0';
+  }
+
+  function centerView() {
+    const wrap = els.playCanvasWrap;
+    const cv = els.playCanvas;
+    const cw = play.canvasW * play.zoom;
+    const ch = play.canvasH * play.zoom;
+    // 内容比容器小时用 margin 居中；否则 margin 归零，保证滚动范围正确
+    const mx = Math.max(0, (wrap.clientWidth - 20 - cw) / 2);
+    const my = Math.max(0, (wrap.clientHeight - 20 - ch) / 2);
+    cv.style.marginLeft = Math.round(mx) + 'px';
+    cv.style.marginTop = Math.round(my) + 'px';
+    wrap.scrollLeft = Math.max(0, (cw - wrap.clientWidth) / 2);
+    wrap.scrollTop = Math.max(0, (ch - wrap.clientHeight) / 2);
   }
 
   /* ─────────── 绘制 ─────────── */
@@ -142,16 +198,37 @@ export function createPlayMode({ getState, els, toast }) {
 
     const cols = pattern.cols;
     const rows = pattern.rows;
-    const cell = play.baseCell;
-    const ctx = els.playCanvas.getContext('2d');
+    // 格子尺寸随缩放变化：画布分辨率保持恒定，只改显示尺寸会造成模糊，
+    // 所以按 zoom 重新计算每格像素数，画布随之重设分辨率。
+    const cell = play.baseCell * play.zoom;
+    const cssW = cols * cell;
+    const cssH = rows * cell;
+    const dpr = play.dpr;
+
+    const cv = els.playCanvas;
+    // 分辨率上限保护，避免极高倍缩放时超出 canvas 尺寸限制
+    const maxPx = 8000;
+    const pxW = Math.min(Math.round(cssW * dpr), maxPx);
+    const pxH = Math.min(Math.round(cssH * dpr), maxPx);
+    if (cv.width !== pxW || cv.height !== pxH) {
+      cv.width = pxW;
+      cv.height = pxH;
+    }
+    cv.style.width = Math.round(cssW) + 'px';
+    cv.style.height = Math.round(cssH) + 'px';
+
+    const ctx = cv.getContext('2d');
+    const scaleX = pxW / cssW;
+    const scaleY = pxH / cssH;
 
     ctx.save();
-    ctx.setTransform(play.dpr, 0, 0, play.dpr, 0, 0);
-    ctx.clearRect(0, 0, play.canvasW, play.canvasH);
+    ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, play.canvasW, play.canvasH);
+    ctx.fillRect(0, 0, cssW, cssH);
 
     const dimOn = play.filterIndex >= 0;
+    play.renderCell = cell;
 
     for (let y = 0; y < rows; y++) {
       const rowOff = y * cols;
@@ -271,10 +348,10 @@ export function createPlayMode({ getState, els, toast }) {
   function cellFromEvent(e) {
     const cv = els.playCanvas;
     const rect = cv.getBoundingClientRect();
-    const x = (e.clientX - rect.left) / play.zoom;
-    const y = (e.clientY - rect.top) / play.zoom;
-    const gx = Math.floor(x / play.baseCell);
-    const gy = Math.floor(y / play.baseCell);
+    // 画布显示尺寸 = cols*baseCell*zoom，直接用实际 cell 换算
+    const cell = play.baseCell * play.zoom;
+    const gx = Math.floor((e.clientX - rect.left) / cell);
+    const gy = Math.floor((e.clientY - rect.top) / cell);
     const { pattern } = getState();
     if (!pattern) return null;
     if (gx < 0 || gx >= pattern.cols || gy < 0 || gy >= pattern.rows) return null;
@@ -289,29 +366,38 @@ export function createPlayMode({ getState, els, toast }) {
 
     // 点空豆只提示坐标
     if (idx < 0) {
-      els.playInfo.innerHTML = `第 <b>${c.gy + 1}</b> 行 第 <b>${c.gx + 1}</b> 列（空豆）`;
+      els.playInfo.innerHTML =
+        `<span>第 <b>${c.gy + 1}</b> 行 第 <b>${c.gx + 1}</b> 列（空豆）</span>`;
       return;
     }
 
     const code = palette[idx].code;
-    // 计算与上颗同色豆的相对偏移
-    const prev = play.lastByColor.get(idx);
-    let offsetHtml = '';
-    if (prev) {
+    const posText = `第 <b>${c.gy + 1}</b> 行 第 <b>${c.gx + 1}</b> 列 · <b>${code}</b>`;
+
+    /* ── 距离测量：连点两颗同色豆，显示两者的相对距离 ──
+     * 之前的做法是自动跟"上一颗同色豆"比较，但用户下一颗拼哪里
+     * 程序并不知道，那个对比往往没意义。改成由用户自己选两点。 */
+    const prev = play.measureFrom;
+    let distHtml = '';
+
+    if (prev && prev.idx === idx && !(prev.gx === c.gx && prev.gy === c.gy)) {
       const dx = c.gx - prev.gx;
       const dy = c.gy - prev.gy;
-      if (dx === 0 && dy === 0) {
-        offsetHtml = '<span>（就是这颗）</span>';
-      } else {
-        const parts = [];
-        if (dy !== 0) parts.push(`往${dy > 0 ? '下' : '上'} ${Math.abs(dy)} 格`);
-        if (dx !== 0) parts.push(`往${dx > 0 ? '右' : '左'} ${Math.abs(dx)} 格`);
-        offsetHtml = `<span>距上一颗 <b>${code}</b>：<b>${parts.join(' ')}</b></span>`;
-      }
+      const parts = [];
+      if (dy !== 0) parts.push(`往${dy > 0 ? '下' : '上'} ${Math.abs(dy)} 格`);
+      if (dx !== 0) parts.push(`往${dx > 0 ? '右' : '左'} ${Math.abs(dx)} 格`);
+      distHtml =
+        ` <span class="dist">↔ 从 <b>${prev.gx + 1},${prev.gy + 1}</b> 到这里：` +
+        `<b>${parts.join(' ')}</b>` +
+        (Math.abs(dx) > 0 && Math.abs(dy) > 0 ? `（横 ${Math.abs(dx)} 竖 ${Math.abs(dy)}）` : '') +
+        `</span>`;
+      // 测量完就清掉，避免影响下一次
+      play.measureFrom = null;
     } else {
-      offsetHtml = `<span>这是第一颗 <b>${code}</b></span>`;
+      // 记为测量起点
+      play.measureFrom = { gx: c.gx, gy: c.gy, idx };
+      distHtml = ` <span class="hint">再次点同一颜色的豆子可测距离</span>`;
     }
-    play.lastByColor.set(idx, { gx: c.gx, gy: c.gy });
 
     // 切换已拼状态
     const wasDone = play.done[c.i] === 1;
@@ -324,12 +410,8 @@ export function createPlayMode({ getState, els, toast }) {
     }
     saveProgress();
 
-    // 第一段：位置与状态；第二段：相对于上一颗同色豆的偏移
     els.playInfo.innerHTML =
-      `<span>第 <b>${c.gy + 1}</b> 行 第 <b>${c.gx + 1}</b> 列 · <b>${code}</b>` +
-      (wasDone ? '（已恢复）' : '（已标记）') +
-      '</span>' +
-      offsetHtml;
+      `<span>${posText}${wasDone ? '（已恢复）' : '（已标记）'}</span>` + distHtml;
 
     draw();
     if (play.filterIndex >= 0) updateFilterBar();
@@ -339,32 +421,12 @@ export function createPlayMode({ getState, els, toast }) {
 
   function setFilter(idx) {
     play.filterIndex = idx;
-    if (idx < 0) {
-      els.playFilter.hidden = true;
-    } else {
-      const { pattern, palette, state } = getState();
-      const c = palette[idx];
-      els.playFilterDot.style.background = c.hex;
-      els.playFilterCode.textContent = c.code;
-      updateFilterBar();
-      els.playFilter.hidden = false;
-    }
     buildPalette();
     draw();
-  }
-
-  function updateFilterBar() {
-    if (play.filterIndex < 0) return;
-    const { pattern } = getState();
-    let total = 0;
-    let done = 0;
-    for (let i = 0; i < pattern.grid.length; i++) {
-      if (pattern.grid[i] === play.filterIndex) {
-        total++;
-        if (play.done[i]) done++;
-      }
+    if (idx >= 0) {
+      const { palette } = getState();
+      toast(`只看 ${palette[idx].code}`);
     }
-    els.playFilterCount.textContent = `共 ${total} 颗，已拼 ${done}`;
   }
 
   /* ─────────── 底部色板 ─────────── */
@@ -399,7 +461,6 @@ export function createPlayMode({ getState, els, toast }) {
     els.playPalette.replaceChildren(frag);
     refreshPaletteDone();
   }
-
   function refreshPaletteDone() {
     const { pattern } = getState();
     if (!pattern || !play.done) return;
@@ -432,7 +493,7 @@ export function createPlayMode({ getState, els, toast }) {
     play.active = true;
     play.zoom = 1;
     play.filterIndex = -1;
-    play.lastByColor.clear();
+    play.measureFrom = null;
 
     loadProgress(pattern);
     play.doneCount = 0;
@@ -441,8 +502,10 @@ export function createPlayMode({ getState, els, toast }) {
     }
 
     els.playOverlay.hidden = false;
-    els.playFilter.hidden = true;
-    els.playInfo.textContent = '点格子可以标记为已拼，再点一次恢复';
+    els.playInfo.textContent = '点格子标记已拼 · 点两颗同色豆可看距离';
+    // 默认收起工具条，让画布占满屏幕
+    els.playTools.hidden = true;
+    if (els.playToolsToggle) els.playToolsToggle.classList.remove('on');
 
     prepare();
     buildPalette();
@@ -475,21 +538,9 @@ export function createPlayMode({ getState, els, toast }) {
 
   /* ─────────── 事件绑定 ─────────── */
 
-  els.playCanvas.addEventListener('click', (e) => {
-    if (!play.active) return;
-    handleTap(e);
-  });
-
-  els.playZoomIn.addEventListener('click', () => {
-    play.zoom = Math.min(4, play.zoom * 1.3);
-    applyZoom();
-  });
-  els.playZoomOut.addEventListener('click', () => {
-    play.zoom = Math.max(0.1, play.zoom / 1.3);
-    applyZoom();
-  });
+  els.playZoomIn.addEventListener('click', () => setZoom(play.zoom * 1.3));
+  els.playZoomOut.addEventListener('click', () => setZoom(play.zoom / 1.3));
   els.playFit.addEventListener('click', fit);
-
   document.querySelectorAll('.tg[data-play]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const k = btn.dataset.play;
@@ -509,36 +560,139 @@ export function createPlayMode({ getState, els, toast }) {
     setFilter(play.filterIndex === idx ? -1 : idx);
   });
 
-  els.playFilterClear.addEventListener('click', () => setFilter(-1));
+  els.playFilterClear && els.playFilterClear.addEventListener('click', () => setFilter(-1));
   els.playClose.addEventListener('click', exit);
 
-  /* 双指缩放 */
-  let startDist = 0;
-  let startZoom = 1;
-  let pinching = false;
-  const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  /* 工具条折叠：默认收起，点齿轮展开 */
+  els.playToolsToggle.addEventListener('click', () => {
+    const willShow = els.playTools.hidden;
+    els.playTools.hidden = !willShow;
+    els.playToolsToggle.classList.toggle('on', willShow);
+    // 工具条显示状态变化会改变画布可用高度，重新适应一次
+    requestAnimationFrame(() => {
+      if (play._autoFit) fit();
+    });
+  });
 
-  els.playCanvas.addEventListener('touchstart', (e) => {
-    if (e.touches.length === 2) {
-      pinching = true;
-      startDist = dist(e.touches);
-      startZoom = play.zoom;
+  /* ─────────── 手势：单指平移 / 双指缩放 / 点选 ───────────
+   * 用 pointer 事件统一处理鼠标和触摸。
+   * 关键：点击与拖动的区分靠位移阈值（8px），
+   * 超过阈值就判定为拖动，不触发标记。
+   */
+
+  const wrap = els.playCanvasWrap;
+  const pointers = new Map(); // pointerId -> {x, y}
+  let dragging = false;
+  let moved = false;
+  let startScroll = { left: 0, top: 0 };
+  let startCenter = { x: 0, y: 0 };
+  let pinchStartDist = 0;
+  let pinchStartZoom = 1;
+  let lastTapAt = 0;
+
+  const DRAG_THRESHOLD = 8;
+
+  function pointerList() {
+    return [...pointers.values()];
+  }
+
+  function twoFingerDist() {
+    const a = pointerList();
+    if (a.length < 2) return 0;
+    return Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
+  }
+
+  function twoFingerMid() {
+    const a = pointerList();
+    const rect = els.playCanvas.getBoundingClientRect();
+    // 相对画布内容的逻辑坐标（未缩放）
+    const cell = play.baseCell * play.zoom;
+    return {
+      x: (a[0].x + a[1].x) / 2 - rect.left,
+      y: (a[0].y + a[1].y) / 2 - rect.top,
+    };
+  }
+
+  wrap.addEventListener('pointerdown', (e) => {
+    if (!play.active) return;
+    // 只处理落在画布上的按下
+    if (e.target !== els.playCanvas) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (pointers.size === 1) {
+      dragging = true;
+      moved = false;
+      startScroll = { left: wrap.scrollLeft, top: wrap.scrollTop };
+      startCenter = { x: e.clientX, y: e.clientY };
+    } else if (pointers.size === 2) {
+      pinchStartDist = twoFingerDist();
+      pinchStartZoom = play.zoom;
+      moved = true; // 双指必然不是点击
+    }
+    try { els.playCanvas.setPointerCapture(e.pointerId); } catch {}
+  });
+
+  wrap.addEventListener('pointermove', (e) => {
+    if (!play.active || !pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (pointers.size >= 2) {
+      // 双指缩放：以两指中点为锚
+      const d = twoFingerDist();
+      if (pinchStartDist > 0) {
+        const target = pinchStartZoom * (d / pinchStartDist);
+        const mid = twoFingerMid();
+        setZoom(target, { x: mid.x / play.zoom, y: mid.y / play.zoom });
+      }
+      e.preventDefault();
+      return;
+    }
+
+    if (!dragging) return;
+    const dx = e.clientX - startCenter.x;
+    const dy = e.clientY - startCenter.y;
+
+    if (!moved && Math.hypot(dx, dy) > DRAG_THRESHOLD) moved = true;
+
+    if (moved) {
+      wrap.scrollLeft = startScroll.left - dx;
+      wrap.scrollTop = startScroll.top - dy;
       e.preventDefault();
     }
-  }, { passive: false });
+  });
 
-  els.playCanvas.addEventListener('touchmove', (e) => {
-    if (!pinching || e.touches.length !== 2) return;
-    e.preventDefault();
-    const d = dist(e.touches);
-    if (startDist <= 0) return;
-    play.zoom = Math.max(0.1, Math.min(4, startZoom * (d / startDist)));
-    applyZoom();
-  }, { passive: false });
+  const endPointer = (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    const wasSingle = pointers.size === 1;
+    pointers.delete(e.pointerId);
 
-  const endPinch = (e) => { if (e.touches.length < 2) pinching = false; };
-  els.playCanvas.addEventListener('touchend', endPinch);
-  els.playCanvas.addEventListener('touchcancel', endPinch);
+    if (wasSingle && !moved && dragging) {
+      // 判定为点击：标记格子
+      handleTap(e);
+    }
+
+    if (pointers.size === 0) {
+      dragging = false;
+      moved = false;
+    } else if (pointers.size === 1) {
+      // 从双指回到单指，重置拖动起点避免跳变
+      const a = pointerList()[0];
+      startCenter = { x: a.x, y: a.y };
+      startScroll = { left: wrap.scrollLeft, top: wrap.scrollTop };
+      moved = true;
+    }
+  };
+
+  wrap.addEventListener('pointerup', endPointer);
+  wrap.addEventListener('pointercancel', endPointer);
+  wrap.addEventListener('pointerleave', (e) => {
+    if (pointers.has(e.pointerId) && pointers.size === 1) endPointer(e);
+  });
+
+  // 阻止容器内的双指默认手势（页面缩放），保证画布手势生效
+  wrap.addEventListener('touchmove', (e) => {
+    if (play.active && e.touches.length >= 2) e.preventDefault();
+  }, { passive: false });
 
   return { play, enter, exit, isActive: () => play.active };
 }

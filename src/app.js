@@ -106,6 +106,8 @@ const els = {
   playFit: $('playFit'),
   playZoomVal: $('playZoomVal'),
   playInfo: $('playInfo'),
+  playTools: $('playTools'),
+  playToolsToggle: $('playToolsToggle'),
   playFilter: $('playFilter'),
   playFilterDot: $('playFilterDot'),
   playFilterCode: $('playFilterCode'),

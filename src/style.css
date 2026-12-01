@@ -962,9 +962,9 @@ input[type="range"]::-moz-range-thumb {
 }
 .play-head h3 { margin: 0; font-size: 19px; font-weight: 700; }
 .play-progress {
-  min-width: 62px;
+  min-width: 58px;
   text-align: center;
-  padding: 5px 12px;
+  padding: 4px 10px;
   font-size: 14px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -974,7 +974,22 @@ input[type="range"]::-moz-range-thumb {
   border-radius: 2px;
   box-shadow: 2px 2px 0 var(--ink);
 }
+.btn-done.small { padding: 6px 14px; font-size: 13px; }
+.play-btn-icon {
+  width: 38px; height: 38px;
+  flex: none;
+  display: grid; place-items: center;
+  font-size: 17px;
+  background: var(--white);
+  border: 2.5px solid var(--ink);
+  border-radius: 2px;
+  box-shadow: 2px 2px 0 var(--ink);
+  cursor: pointer;
+}
+.play-btn-icon:active { transform: translate(2px,2px); box-shadow: none; }
+.play-btn-icon.on { background: var(--yellow); }
 
+/* 工具条可收起 */
 .play-tools {
   display: flex;
   align-items: center;
@@ -982,6 +997,7 @@ input[type="range"]::-moz-range-thumb {
   flex-wrap: wrap;
   flex: none;
 }
+.play-tools[hidden] { display: none !important; }
 .play-zoom { display: flex; align-items: center; gap: 8px; }
 .play-zoom .btn-round { width: 38px; height: 38px; }
 .play-zoom .btn-round.wide { width: auto; padding: 0 14px; font-size: 13px; font-weight: 700; }
@@ -1048,20 +1064,25 @@ input[type="range"]::-moz-range-thumb {
   border-radius: 2px;
   background: #fff;
   box-shadow: inset 0 0 0 3px var(--wood);
-  display: grid;
-  place-items: start;
+  display: block;
   padding: 10px;
   min-height: 140px;
+  /* 手势全部交给 JS 处理：单指拖动平移、双指缩放 */
+  touch-action: none;
+  position: relative;
 }
 #playCanvas {
   display: block;
   image-rendering: pixelated;
   border-radius: 2px;
-  touch-action: none;
-  transform-origin: 0 0;
-  margin: auto;
-  cursor: pointer;
+  /* 画布尺寸由 JS 按 zoom 设定，不再用 transform 缩放 */
+  transform: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-drag: none;
+  /* 居中由 JS 设置的 margin 完成（见 centerView） */
 }
+#playCanvas:active { cursor: grabbing; }
 
 /* 底部快捷色板 */
 .play-palette {
