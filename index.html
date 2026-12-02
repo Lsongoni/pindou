@@ -54,6 +54,12 @@
         <label class="btn btn-blue" for="fileInput">📷 选择图片</label>
         <input id="fileInput" type="file" accept="image/*" hidden />
         <button type="button" class="link-pink" id="sampleBtn">没有图片？用一张示例图试试 →</button>
+
+        <div class="recognize-entry">
+          <span class="recognize-entry-tip">已经有别人的图纸了？</span>
+          <label class="btn btn-yellow small" for="recognizeInput">📥 导入图纸图片</label>
+          <input id="recognizeInput" type="file" accept="image/*" hidden />
+        </div>
       </div>
 
       <div class="thumb-row" id="thumbRow" hidden>
@@ -437,6 +443,104 @@
 
     <!-- 底部快捷色板 -->
     <div class="play-palette" id="playPalette"></div>
+  </div>
+</div>
+
+<!-- ═══════ 识别别人的图纸 ═══════ -->
+<div class="overlay rec-overlay" id="recOverlay" hidden>
+  <div class="rec-panel">
+    <!-- 顶栏 -->
+    <div class="rec-head">
+      <button type="button" class="btn-done small" id="recClose">✕ 取消</button>
+      <span class="rec-title">识别图纸</span>
+      <button type="button" class="play-btn-icon" id="recHelp" aria-label="说明">?</button>
+    </div>
+
+    <!-- ⚠️ 自动提取免责提示：必须醒目 -->
+    <div class="rec-disclaimer" id="recDisclaimer">
+      <b>⚠️ 这是自动提取的，需要你核对</b>
+      <span>颜色已自动分好组，<strong>每组只需确认一次色号</strong>。确认准确后导入，成品基本不会错。</span>
+    </div>
+
+    <!-- 步骤指示 -->
+    <div class="rec-steps" id="recSteps">
+      <span class="rec-step on" data-step="1">1 对齐网格</span>
+      <span class="rec-step" data-step="2">2 读取图例</span>
+      <span class="rec-step" data-step="3">3 核对颜色</span>
+    </div>
+
+    <!-- 画布区 -->
+    <div class="rec-canvas-wrap" id="recCanvasWrap">
+      <canvas id="recCanvas"></canvas>
+      <div class="rec-note" id="recNote">正在分析图片…</div>
+    </div>
+
+    <!-- 步骤 1：对齐 -->
+    <div class="rec-body" id="recBody1">
+      <div class="rec-grid-row">
+        <label class="rec-num">
+          <span>列</span>
+          <input type="number" id="recCols" min="4" max="200" step="1" inputmode="numeric" />
+        </label>
+        <label class="rec-num">
+          <span>行</span>
+          <input type="number" id="recRows" min="4" max="200" step="1" inputmode="numeric" />
+        </label>
+        <div class="rec-hint" id="recGeoHint">—</div>
+      </div>
+      <p class="rec-tip">拖动/缩放图片，让网格线对齐每个格子。对不齐会导致颜色全部识别错误。</p>
+      <div class="rec-actions">
+        <button type="button" class="btn btn-ghost small" id="recAutoBtn">重新自动检测</button>
+        <button type="button" class="btn btn-blue small" id="recRetryBtn" hidden>重试自动检测</button>
+        <button type="button" class="btn btn-yellow small" id="recToStep2">确认，下一步 →</button>
+      </div>
+    </div>
+
+    <!-- 步骤 2：读取图例 -->
+    <div class="rec-body" id="recBody2" hidden>
+      <div class="rec-legend-status" id="recLegendStatus"></div>
+      <p class="rec-tip">
+        图纸底部那排 <strong>「色块 + 色号」</strong> 是最准的参照 ——
+        读到它，颜色就能全对；读不到也能用，只是要你多核对几个。
+      </p>
+      <div class="rec-legend-list" id="recLegendList"></div>
+      <div class="rec-actions">
+        <button type="button" class="btn btn-ghost small" id="recSkipLegend">跳过这步</button>
+        <button type="button" class="btn btn-yellow small" id="recToStep3">继续 →</button>
+      </div>
+    </div>
+
+    <!-- 步骤 3：核对颜色 -->
+    <div class="rec-body" id="recBody3" hidden>
+      <div class="rec-result-stats" id="recStats"></div>
+      <p class="rec-tip" id="recCheckHint">
+        下面每种颜色对应图上一批格子。<strong>点一行可以改色，改一次整片跟着变。</strong>
+      </p>
+      <div class="rec-result-list" id="recResultList"></div>
+      <div class="rec-actions">
+        <button type="button" class="btn btn-ghost small" id="recRestart">重新识别</button>
+        <button type="button" class="btn btn-green" id="recImport">导入到编辑区</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 识别说明弹层 -->
+<div class="overlay" id="recTipOverlay" hidden>
+  <div class="sheet-card">
+    <div class="sheet-head">
+      <h3>关于图纸识别</h3>
+      <button class="btn-round ghost" id="recTipClose" type="button" aria-label="关闭">✕</button>
+    </div>
+    <div class="help-body">
+      <p><b>它能做什么</b>：把别人的拼豆图纸截图，还原成网格和色号，直接导入编辑。</p>
+      <p><b>⚠️ 它不保证准确</b>：颜色是自动推测的，同一色系的相近色（如 H5/H6）很容易混，印刷色差也会影响判断。</p>
+      <p><b>怎么做最准</b>：① 网格对齐越准越好 ② 尽量框选底部图例 ③ 导入后逐格核对。</p>
+      <p class="muted small">格子太小（每格不到 20px）或拍歪了，识别率会明显下降。</p>
+    </div>
+    <div class="sheet-actions">
+      <button class="btn btn-yellow" id="recTipOk" type="button">明白了</button>
+    </div>
   </div>
 </div>
 

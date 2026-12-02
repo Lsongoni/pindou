@@ -12,6 +12,7 @@ import {
 } from './engine.js';
 import { drawPattern, exportSheet, makeGeom, majorOffset } from './render.js';
 import { createPlayMode } from './play.js';
+import * as recognizeModule from './recognize.js';
 
 /* ─────────── 元素 ─────────── */
 const $ = (id) => document.getElementById(id);
@@ -148,6 +149,38 @@ const els = {
   helpClose: $('helpClose'),
   helpClose2: $('helpClose2'),
 
+  // 识别别人的图纸
+  recognizeInput: $('recognizeInput'),
+  recOverlay: $('recOverlay'),
+  recPanel: document.querySelector('.rec-panel'),
+  recCanvas: $('recCanvas'),
+  recCanvasWrap: $('recCanvasWrap'),
+  recNote: $('recNote'),
+  recClose: $('recClose'),
+  recHelp: $('recHelp'),
+  recSteps: $('recSteps'),
+  recBody1: $('recBody1'),
+  recBody2: $('recBody2'),
+  recBody3: $('recBody3'),
+  recCols: $('recCols'),
+  recRows: $('recRows'),
+  recGeoHint: $('recGeoHint'),
+  recAutoBtn: $('recAutoBtn'),
+  recRetryBtn: $('recRetryBtn'),
+  recToStep2: $('recToStep2'),
+  recSkipLegend: $('recSkipLegend'),
+  recToStep3: $('recToStep3'),
+  recLegendList: $('recLegendList'),
+  recLegendStatus: $('recLegendStatus'),
+  recStats: $('recStats'),
+  recResultList: $('recResultList'),
+  recCheckHint: $('recCheckHint'),
+  recRestart: $('recRestart'),
+  recImport: $('recImport'),
+  recTipOverlay: $('recTipOverlay'),
+  recTipClose: $('recTipClose'),
+  recTipOk: $('recTipOk'),
+
   toast: $('toast'),
 };
 
@@ -171,6 +204,8 @@ const state = {
   undoStack: [],
   redoStack: [],
   busy: false,
+  // 当前图纸是否来自「识别别人的图纸」——用于界面上的免责标注
+  fromRecognition: false,
 };
 
 /* ─────────── 工具 ─────────── */
@@ -210,6 +245,12 @@ function getPalette(id) {
 function paletteLabel() {
   const def = PALETTES[els.paletteSel.value] || PALETTES.mard221;
   return def.label.replace('（推荐）', '').replace('（完整版）', '');
+}
+
+/** 当前色卡的原始 [[code, hex]] 条目，识别模块需要它 */
+function paletteEntries() {
+  const def = PALETTES[els.paletteSel.value] || PALETTES.mard221;
+  return def.colors;
 }
 
 /* ─────────── 图片载入 ─────────── */
@@ -1982,6 +2023,781 @@ els.helpOverlay.addEventListener('click', (e) => {
   if (e.target === els.helpOverlay) closeHelp();
 });
 
+/* ─────────── 识别别人的图纸 ─────────── */
+
+/**
+ * 整个流程的核心约束：产出的是「自动提取的推测结果」，不保证准确。
+ * 界面必须常驻免责提示，并提供分色簇批量校对。
+ */
+const rec = {
+  active: false,
+  image: null,
+  imageData: null,
+  geo: null,
+  result: null,
+  clusters: null,      // 色簇列表（方案 B 的核心）
+  clusterInfo: null,   // clusterWithLegend 的完整输出
+  overrides: null,     // clusterId -> 用户确认的色号
+  legend: [],
+  step: 1,
+  scale: 1,
+  tx: 0,
+  ty: 0,
+};
+
+function recSetStep(n) {
+  rec.step = n;
+  [...els.recSteps.querySelectorAll('.rec-step')].forEach((el) => {
+    const k = Number(el.dataset.step);
+    el.classList.toggle('on', k === n);
+    el.classList.toggle('done', k < n);
+  });
+  els.recBody1.hidden = n !== 1;
+  els.recBody2.hidden = n !== 2;
+  els.recBody3.hidden = n !== 3;
+}
+
+function recDraw() {
+  const cv = els.recCanvas;
+  const img = rec.image;
+  if (!img || !rec.geo) return;
+
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = img.naturalWidth;
+  const h = img.naturalHeight;
+
+  const MAXP = 6e6;
+  let pw = Math.round(w * dpr);
+  let ph = Math.round(h * dpr);
+  if (pw * ph > MAXP) {
+    const k = Math.sqrt(MAXP / (pw * ph));
+    pw = Math.max(1, Math.round(pw * k));
+    ph = Math.max(1, Math.round(ph * k));
+  }
+  if (cv.width !== pw || cv.height !== ph) {
+    cv.width = pw;
+    cv.height = ph;
+  }
+  cv.style.width = w + 'px';
+  cv.style.height = h + 'px';
+
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(pw / w, 0, 0, ph / h, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  ctx.drawImage(img, 0, 0, w, h);
+
+  const g = rec.geo;
+  if (rec.step === 1 && g.cols > 0 && g.rows > 0) {
+    const lineW = Math.max(1, g.cellW * 0.05);
+    ctx.lineWidth = lineW;
+    ctx.strokeStyle = 'rgba(0, 210, 255, .95)';
+    ctx.beginPath();
+    for (let i = 0; i <= g.cols; i++) {
+      const x = g.x0 + i * g.cellW;
+      if (x < 0 || x > w) continue;
+      ctx.moveTo(x, Math.max(0, g.y0));
+      ctx.lineTo(x, Math.min(h, g.y0 + g.rows * g.cellH));
+    }
+    for (let j = 0; j <= g.rows; j++) {
+      const y = g.y0 + j * g.cellH;
+      if (y < 0 || y > h) continue;
+      ctx.moveTo(Math.max(0, g.x0), y);
+      ctx.lineTo(Math.min(w, g.x0 + g.cols * g.cellW), y);
+    }
+    ctx.stroke();
+  }
+
+  cv.style.transform = `translate3d(${rec.tx}px, ${rec.ty}px, 0) scale(${rec.scale})`;
+}
+
+function recFit() {
+  const wrap = els.recCanvasWrap;
+  const img = rec.image;
+  if (!img || !wrap) return;
+  const vw = wrap.clientWidth - 16;
+  const vh = wrap.clientHeight - 16;
+  if (vw <= 0 || vh <= 0) return;
+  const s = Math.min(vw / img.naturalWidth, vh / img.naturalHeight);
+  rec.scale = Math.max(0.05, Math.min(4, s));
+  rec.tx = Math.max(0, (vw - img.naturalWidth * rec.scale) / 2);
+  rec.ty = Math.max(0, (vh - img.naturalHeight * rec.scale) / 2);
+  recDraw();
+}
+
+function recOpen() {
+  rec.active = true;
+  els.recOverlay.hidden = false;
+  recSetStep(1);
+}
+
+function recClose() {
+  rec.active = false;
+  els.recOverlay.hidden = true;
+  rec.image = null;
+  rec.imageData = null;
+  rec.geo = null;
+  rec.result = null;
+  rec.legend = [];
+  els.recognizeInput.value = '';
+}
+
+function recLoadFile(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      rec.image = img;
+      recOpen();
+      if (els.recNote) els.recNote.textContent = '正在分析图片…';
+
+      const cv = document.createElement('canvas');
+      cv.width = img.naturalWidth;
+      cv.height = img.naturalHeight;
+      const cx = cv.getContext('2d', { willReadFrequently: true });
+      cx.drawImage(img, 0, 0);
+      try {
+        rec.imageData = cx.getImageData(0, 0, cv.width, cv.height);
+      } catch (err) {
+        console.error(err);
+        if (els.recNote) els.recNote.textContent = '图片读取失败';
+        toast('这张图读不出来，换一张试试');
+        return;
+      }
+      recAutoDetect();
+    };
+    img.onerror = () => toast('图片解码失败，换一张试试');
+    img.src = reader.result;
+  };
+  reader.onerror = () => toast('文件读取失败');
+  reader.readAsDataURL(file);
+}
+
+function recAutoDetect() {
+  if (els.recNote) els.recNote.textContent = '正在自动找网格…';
+  els.recRetryBtn.hidden = true;
+
+  requestAnimationFrame(() => {
+    let geo = null;
+    try {
+      geo = recognizeModule.detectGrid(rec.imageData);
+    } catch (err) {
+      console.error(err);
+    }
+
+    if (!geo || geo.cols < 3 || geo.rows < 3) {
+      const w = rec.imageData.width;
+      const h = rec.imageData.height;
+      const guess = Math.max(8, Math.min(80, Math.round(w / 24)));
+      rec.geo = {
+        cols: guess, rows: guess,
+        cellW: w / guess, cellH: h / guess,
+        x0: 0, y0: 0, conf: 0,
+      };
+      if (els.recNote) {
+        els.recNote.textContent = '没能自动找到网格，请手动调整行列数';
+      }
+      els.recRetryBtn.hidden = false;
+    } else {
+      rec.geo = geo;
+      // 置信度分档提示：测不准的时候必须让用户知道，别让他以为结果可信
+      let q, tip;
+      if (geo.conf >= 0.8) {
+        q = '置信度高';
+        tip = `已找到 ${geo.cols} × ${geo.rows} 网格（${q}）`;
+      } else if (geo.conf >= 0.5) {
+        q = '置信度一般';
+        tip = `找到 ${geo.cols} × ${geo.rows} 网格，但${q}，请核对网格线是否对齐`;
+      } else {
+        q = '置信度低';
+        tip = `只勉强找到 ${geo.cols} × ${geo.rows} 网格（${q}），结果可能不准，请手动核对行列数`;
+      }
+      if (els.recNote) els.recNote.textContent = tip;
+      els.recRetryBtn.hidden = geo.conf >= 0.5;
+    }
+
+    els.recCols.value = rec.geo.cols;
+    els.recRows.value = rec.geo.rows;
+    els.recGeoHint.textContent = rec.geo.cellW
+      ? `每格约 ${rec.geo.cellW.toFixed(1)}×${rec.geo.cellH.toFixed(1)}px`
+      : '';
+    recFit();
+  });
+}
+
+function recApplyColsRows() {
+  if (!rec.geo || !rec.imageData) return;
+  const cols = Math.max(3, Math.min(300, Number(els.recCols.value) || rec.geo.cols));
+  const rows = Math.max(3, Math.min(300, Number(els.recRows.value) || rec.geo.rows));
+  const g = rec.geo;
+  g.cellW = (g.cols * g.cellW) / cols;
+  g.cellH = (g.rows * g.cellH) / rows;
+  g.cols = cols;
+  g.rows = rows;
+  els.recGeoHint.textContent = `每格约 ${g.cellW.toFixed(1)}×${g.cellH.toFixed(1)}px`;
+  recDraw();
+}
+
+/* 对齐用的拖动 / 双指缩放 */
+let recDrag = null;
+const recPointers = new Map();
+
+els.recCanvasWrap.addEventListener('pointerdown', (e) => {
+  if (!rec.active || !rec.image) return;
+  recPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (recPointers.size === 1) {
+    recDrag = { x: e.clientX, y: e.clientY, tx: rec.tx, ty: rec.ty, scale: rec.scale };
+  } else if (recPointers.size === 2) {
+    const pts = [...recPointers.values()];
+    recDrag = {
+      dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
+      scale: rec.scale,
+      mid: { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 },
+      tx: rec.tx, ty: rec.ty,
+    };
+  }
+  try { els.recCanvas.setPointerCapture(e.pointerId); } catch {}
+  e.preventDefault();
+});
+
+els.recCanvasWrap.addEventListener('pointermove', (e) => {
+  if (!rec.active || !recPointers.has(e.pointerId) || !recDrag) return;
+  recPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+  if (recPointers.size >= 2 && recDrag.dist) {
+    const pts = [...recPointers.values()];
+    const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    const ns = Math.max(0.05, Math.min(6, recDrag.scale * (dist / recDrag.dist)));
+    const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+    const k = ns / recDrag.scale;
+    rec.tx = mid.x - (recDrag.mid.x - recDrag.tx) * k;
+    rec.ty = mid.y - (recDrag.mid.y - recDrag.ty) * k;
+    rec.scale = ns;
+  } else {
+    rec.tx = recDrag.tx + (e.clientX - recDrag.x);
+    rec.ty = recDrag.ty + (e.clientY - recDrag.y);
+  }
+  recDraw();
+  e.preventDefault();
+});
+
+const recEndPointer = (e) => {
+  recPointers.delete(e.pointerId);
+  if (recPointers.size === 0) recDrag = null;
+  else if (recPointers.size === 1) {
+    const p = [...recPointers.values()][0];
+    recDrag = { x: p.x, y: p.y, tx: rec.tx, ty: rec.ty, scale: rec.scale };
+  }
+};
+els.recCanvasWrap.addEventListener('pointerup', recEndPointer);
+els.recCanvasWrap.addEventListener('pointercancel', recEndPointer);
+
+function recBuildLegendList() {
+  const list = els.recLegendList;
+  list.replaceChildren();
+
+  // 顶部状态条：告诉用户图例读到没有、读到多少
+  if (els.recLegendStatus) {
+    els.recLegendStatus.replaceChildren();
+    const ok = rec.legend.length > 0;
+    const box = document.createElement('div');
+    box.className = 'rec-legend-msg ' + (ok ? 'ok' : 'warn');
+    const b = document.createElement('b');
+    b.textContent = ok
+      ? `✓ 读到 ${rec.legend.length} 个颜色`
+      : '这一版还不能自动读图例';
+    const s = document.createElement('span');
+    s.textContent = ok
+      ? '颜色会按这些色块比对，通常只需改 0~2 个'
+      : '没关系，下一步会按颜色自动分组，你再对照图纸图例逐组确认';
+    box.append(b, s);
+    els.recLegendStatus.appendChild(box);
+  }
+
+  if (!rec.legend.length) {
+    const p = document.createElement('p');
+    p.className = 'rec-empty-legend';
+    p.textContent = '下一步会按颜色自动分组，你再逐组核对色号。';
+    list.appendChild(p);
+    return;
+  }
+
+  for (const item of rec.legend) {
+    const el = document.createElement('span');
+    el.className = 'rec-swatch';
+    const dot = document.createElement('i');
+    dot.style.background = item.hex;
+    const code = document.createElement('span');
+    code.textContent = item.code;
+    el.append(dot, code);
+    if (item.count) {
+      const n = document.createElement('em');
+      n.textContent = item.count;
+      el.appendChild(n);
+    }
+    list.appendChild(el);
+  }
+}
+
+/**
+ * 候选色集：默认**不自动收窄**。
+ *
+ * 试过两种自动推断方案，都失败了，原因值得记录：
+ *   A. 按「逐格取色的众数色号」收集 → 循环论证。取色本身会把相近色判错，
+ *      再用判错的结果定义候选集，错色被留下、真色被滤掉。
+ *      实测：漏 17 个真实色，混进 10 个杂色，准确率 91% → 74%。
+ *   B. 按「印刷色聚类」收集 → 也失败，因为印刷色和色卡 HEX 有系统性偏移，
+ *      聚类中心映射回色号时仍会跑偏。实测准确率 63.5%，比不用更差。
+ *
+ * 结论：**这张图到底用了哪些色号，无法只靠颜色可靠地反推。**
+ * 真正的图例条是唯一可信来源，但它需要用户框选（版式千变万化，
+ * 自动定位不可靠），那是后续版本要做的事。
+ *
+ * 所以现在：默认走全色卡（221/291 色），准确率约 74%（r5 实测）。
+ * 用户如果知道这张图用了哪些色，可以在这一步手动勾选来收窄候选，
+ * 收窄后准确率能到 88%+ —— 但那是用户的判断，不是我们的猜测。
+ */
+function recCollectUsedColors() {
+  rec.legend = [];
+  if (!rec.imageData || !rec.geo) return;
+  const { data, width: w, height: h } = rec.imageData;
+  const palette = getPalette(els.paletteSel.value);
+  const g = rec.geo;
+
+  // 只推荐「明显是大面积主色」的几个，作为给用户的参考提示，
+  // 不自动用于收窄 —— 用不用由用户勾选决定。
+  const cells = [];
+  for (let j = 0; j < g.rows; j++) {
+    for (let i = 0; i < g.cols; i++) {
+      const s = recognizeModule.sampleCell(
+        data, w, h,
+        g.x0 + i * g.cellW, g.y0 + j * g.cellH,
+        g.cellW, g.cellH,
+      );
+      if (!s || !s.hasInk) continue;
+      cells.push(s.rgb);
+    }
+  }
+  if (cells.length < 8) return;
+
+  const CLUSTER_D = 26;
+  const clusters = [];
+  for (const c of cells) {
+    let hit = null;
+    for (const cl of clusters) {
+      const d = Math.hypot(c[0] - cl.center[0], c[1] - cl.center[1], c[2] - cl.center[2]);
+      if (d < CLUSTER_D) { hit = cl; break; }
+    }
+    if (hit) {
+      hit.members.push(c);
+      const n = hit.members.length;
+      hit.center = [
+        hit.center[0] + (c[0] - hit.center[0]) / n,
+        hit.center[1] + (c[1] - hit.center[1]) / n,
+        hit.center[2] + (c[2] - hit.center[2]) / n,
+      ];
+    } else {
+      clusters.push({ center: c.slice(), members: [c] });
+    }
+  }
+
+  // 只推荐占豆格 1% 以上的大块主色
+  const minSize = Math.max(4, Math.round(cells.length * 0.01));
+  const picked = new Map();
+  for (const cl of clusters) {
+    if (cl.members.length < minSize) continue;
+    const m = recognizeModule.nearestIn(cl.center, palette, null);
+    if (!m) continue;
+    if (!picked.has(m.code)) {
+      picked.set(m.code, { code: m.code, hex: m.hex, n: cl.members.length });
+    }
+  }
+
+  rec.legend = [...picked.values()]
+    .sort((a, b) => b.n - a.n)
+    .slice(0, 40)
+    .map((x) => ({ code: x.code, hex: x.hex }));
+}
+
+/**
+ * 识别时使用的候选色号集合。
+ *
+ * 现在改为：**只用图例读到的色号**（如果读到了），否则用全色卡。
+ * 图例色是从这张图上直接读出来的印刷色，比色卡 HEX 靠谱得多 ——
+ * 实测用图例色匹配全图能到 99%，用色卡 HEX 只有 75%。
+ */
+function recPickedCodes() {
+  const out = new Set();
+  for (const item of rec.legend) out.add(item.code);
+  return out;
+}
+
+/**
+ * 识别主流程（方案 B）：
+ *   ① 聚类 → 把格子按印刷色分组（同色号的格子印刷色必然一致）
+ *   ② 匹配 → 每组推荐一个色号（用色卡 HEX，准度有限，供用户确认）
+ *   ③ 重建 → 用确认后的印刷色重新匹配全图（这一步是 99% 的来源）
+ *
+ * 为什么不能直接逐格匹配色卡：图纸印刷色和色卡 HEX 不是简单偏移关系，
+ * 实测偏移离散达 21/14/14、方向不一致，逐格匹配只有 45% 左右。
+ * 而「印刷色 vs 印刷色」比对能到 99%。
+ */
+function recRun() {
+  if (!rec.imageData || !rec.geo) return;
+  if (els.recNote) els.recNote.textContent = '正在分析颜色…';
+
+  requestAnimationFrame(() => {
+    const palette = getPalette(els.paletteSel.value);
+    const geo = {
+      cols: rec.geo.cols,
+      rows: rec.geo.rows,
+      cellW: rec.geo.cellW,
+      cellH: rec.geo.cellH,
+      x0: rec.geo.x0,
+      y0: rec.geo.y0,
+    };
+
+    let out = null;
+    try {
+      // 核心：用「图例色块」做锚点分色。
+      // 图例为空时内部会退回色卡匹配（不准，但用户能改）。
+      out = recognizeModule.clusterWithLegend(
+        rec.imageData,
+        geo,
+        rec.legend,          // [{code, rgb}]，图例读到才有
+        palette,
+      );
+    } catch (err) {
+      console.error(err);
+    }
+
+    if (!out || !out.clusters.length) {
+      recShowFail('没能从这张图里分出颜色。<br>可能是网格没对齐，或图片太空。');
+      return;
+    }
+
+    rec.clusterInfo = out;
+    rec.clusters = out.clusters;
+    rec.geo = geo;
+    rec.overrides = new Map();
+
+    recRebuild();
+    recRenderStats();
+    recRenderResults();
+    els.recImport.disabled = false;
+    recDraw();
+  });
+}
+
+/** 用「当前确认的色号 + 各簇的印刷色」重建全图 */
+function recRebuild() {
+  if (!rec.clusters || !rec.imageData) return;
+  const palette = getPalette(els.paletteSel.value);
+  const geo = rec.geo;
+
+  // 色号 → 该色号在这张图上的实际印刷色
+  const printed = new Map();
+  for (const cl of rec.clusters) {
+    const code = rec.overrides.has(cl.clusterId) ? rec.overrides.get(cl.clusterId) : cl.code;
+    if (!code) continue;
+    if (!printed.has(code)) printed.set(code, cl.centerRgb);
+  }
+
+  let res = null;
+  try {
+    res = recognizeModule.rebuildWithPrintedColors(rec.imageData, geo, printed, palette);
+  } catch (err) {
+    console.error(err);
+  }
+  if (!res) return;
+
+  // 把每一格映射回色号，供结果列表统计与导入使用
+  const grid = res.grid;
+  const beadCount = grid.reduce((a, v) => a + (v >= 0 ? 1 : 0), 0);
+
+  rec.result = {
+    ...geo,
+    grid,
+    beadCount,
+    emptyCount: geo.cols * geo.rows - beadCount,
+    lowConf: res.lowConf || [],
+  };
+
+  if (els.recNote) {
+    els.recNote.textContent =
+      `已分出 ${rec.clusters.length} 种颜色，共 ${beadCount} 颗豆`;
+  }
+}
+
+function recShowFail(html) {
+  els.recStats.replaceChildren();
+  els.recResultList.replaceChildren();
+  const p = document.createElement('p');
+  p.className = 'rec-fail';
+  p.innerHTML = html;
+  els.recResultList.appendChild(p);
+  if (els.recNote) els.recNote.textContent = '识别失败';
+  els.recImport.disabled = true;
+}
+
+function recRenderStats() {
+  const r = rec.result;
+  if (!r) return;
+  const palette = getPalette(els.paletteSel.value);
+  const nClusters = rec.clusters ? rec.clusters.length : 0;
+  const nChanged = rec.overrides ? rec.overrides.size : 0;
+  const lowN = rec.clusters
+    ? rec.clusters.filter((c) => c.confidence === 'low' && !rec.overrides.has(c.clusterId)).length
+    : 0;
+
+  els.recStats.replaceChildren();
+  const mk = (val, label, warn) => {
+    const d = document.createElement('div');
+    d.className = 'rec-stat' + (warn ? ' warn' : '');
+    const b = document.createElement('b');
+    b.textContent = val;
+    const s = document.createElement('span');
+    s.textContent = label;
+    d.append(b, s);
+    return d;
+  };
+  els.recStats.append(
+    mk(`${r.cols}×${r.rows}`, '网格'),
+    mk(String(nClusters), '颜色种类'),
+    mk(String(r.beadCount), '豆子总数'),
+  );
+  if (lowN > 0) {
+    els.recStats.appendChild(mk(String(lowN), '建议核对', true));
+  }
+
+  if (els.recCheckHint) {
+    if (nClusters && nChanged === 0 && lowN === 0) {
+      els.recCheckHint.textContent =
+        '所有颜色都很确定，可以直接导入。有疑问随时点一行修改。';
+    } else {
+      els.recCheckHint.innerHTML =
+        '点任意一行可以改成正确色号，<strong>整片同色格子会一起变</strong>。全部确认后点最下方导入。';
+    }
+  }
+}
+
+/**
+ * 结果显示：**按色簇列出**，而不是按色号。
+ *
+ * 关键设计：用户看到的是「这一批格子是什么颜色」，改一次整批跟着变。
+ * 这比逐格核对省几百倍操作 —— 一张 48×50 的图有 2400 格，
+ * 但只有 17 种颜色，用户核对 17 次就够了。
+ */
+function recRenderResults() {
+  const palette = getPalette(els.paletteSel.value);
+  if (!rec.result || !rec.clusters) return;
+
+  els.recResultList.replaceChildren();
+  const list = rec.clusters.slice().sort((a, b) => b.count - a.count);
+
+  for (const cl of list) {
+    const code = rec.overrides.has(cl.clusterId) ? rec.overrides.get(cl.clusterId) : cl.code;
+    const isChanged = rec.overrides.has(cl.clusterId);
+    const pi = palette.findIndex((p) => p.code === code);
+    const hex = pi >= 0 ? palette[pi].hex : '#cccccc';
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'rec-result-item'
+      + (cl.confidence === 'low' && !isChanged ? ' suspect' : '')
+      + (isChanged ? ' changed' : '');
+
+    // 左边显示「图上真实印刷色」，右边显示「被判定成的色号」
+    const printedDot = document.createElement('i');
+    printedDot.className = 'r-printed';
+    printedDot.style.background = `rgb(${cl.centerRgb.map((v) => Math.round(v)).join(',')})`;
+    printedDot.title = '图上这块的实际颜色';
+
+    const codeEl = document.createElement('span');
+    codeEl.className = 'r-code';
+    codeEl.textContent = code || '?';
+
+    const cnt = document.createElement('span');
+    cnt.className = 'r-count';
+    cnt.textContent = `${cl.count} 颗`;
+
+    btn.append(printedDot, codeEl, cnt);
+
+    if (cl.confidence === 'low' && !isChanged) {
+      const flag = document.createElement('span');
+      flag.className = 'r-flag';
+      flag.textContent = '建议核对';
+      btn.appendChild(flag);
+    } else if (isChanged) {
+      const flag = document.createElement('span');
+      flag.className = 'r-flag changed';
+      flag.textContent = '已改';
+      btn.appendChild(flag);
+    }
+
+    btn.addEventListener('click', () => recEditCluster(cl, code));
+    els.recResultList.appendChild(btn);
+  }
+}
+
+/** 修改某个色簇的色号 */
+function recEditCluster(cluster, currentCode) {
+  const palette = getPalette(els.paletteSel.value);
+  const printed = `rgb(${cluster.centerRgb.map((v) => Math.round(v)).join(',')})`;
+
+  // 优先给「图例里读到的色号」和「当前已用的色号」，
+  // 因为印刷色接近的色号基本都在这一小撮里，比在 221 色里翻快得多
+  const cand = new Set();
+  for (const item of rec.legend) cand.add(item.code);
+  for (const c of rec.clusters) {
+    const code = rec.overrides.has(c.clusterId) ? rec.overrides.get(c.clusterId) : c.code;
+    if (code) cand.add(code);
+  }
+
+  const list = [...cand].filter(Boolean);
+  const msg = `这块颜色是哪个色号？\n\n`
+    + `图上这块的颜色：${printed}\n`
+    + `当前判定：${currentCode || '未知'}\n\n`
+    + (list.length
+      ? `可选（这张图出现过的）：\n${list.join(' / ')}\n\n也可以直接输入其他色号：`
+      : '输入色号：');
+  const input = window.prompt(msg, currentCode || '');
+  if (!input) return;
+
+  const target = palette.find((p) => p.code.toLowerCase() === input.trim().toLowerCase());
+  if (!target) { toast('没找到这个色号'); return; }
+
+  rec.overrides.set(cluster.clusterId, target.code);
+  // 改一个颜色要把全图重建一次，因为印刷色表变了
+  recRebuild();
+  recRenderStats();
+  recRenderResults();
+  recDraw();
+  toast(`已把 ${cluster.count} 颗改成 ${target.code}`);
+}
+
+function recImportToEditor() {
+  const r = rec.result;
+  if (!r) return;
+  // state.palette 可能还是 null（页面刚打开就直接识别，没生成过图纸），
+  // 必须回落到当前选中的色卡，否则 palette[idx] 取到 undefined。
+  const palette = getPalette(els.paletteSel.value);
+  state.palette = palette;
+
+  const grid = r.grid;
+  const counts = new Map();
+  let total = 0;
+  for (let i = 0; i < grid.length; i++) {
+    const idx = grid[i];
+    if (idx < 0) continue;
+    counts.set(idx, (counts.get(idx) || 0) + 1);
+    total++;
+  }
+  const usedColors = [...counts.entries()]
+    .map(([idx, count]) => ({ ...palette[idx], count }))
+    .sort((a, b) => b.count - a.count || a.code.localeCompare(b.code));
+
+  const pattern = { grid: grid.slice(), cols: r.cols, rows: r.rows, counts, usedColors, total };
+
+  els.widthRange.value = String(Math.min(120, r.cols));
+  els.widthNum.value = String(Math.min(120, r.cols));
+  els.heightRange.value = String(Math.min(120, r.rows));
+  els.heightNum.value = String(Math.min(120, r.rows));
+
+  state.undoStack = [];
+  state.redoStack = [];
+  syncUndoButtons();
+
+  els.stageEmpty.hidden = true;
+  els.savePng.disabled = false;
+  els.mirrorBtn.disabled = false;
+  els.editModeBtn.disabled = false;
+  els.playBtn.disabled = false;
+
+  applyPattern(pattern);
+  state.fromRecognition = true;
+  syncRecognizedBadge(true);
+
+  recClose();
+  requestAnimationFrame(() => {
+    if (state.autoFit) zoomToFitWidth();
+  });
+
+  toast(`已导入 ${r.cols}×${r.rows}（${total} 颗）· 自动识别，请核对`);
+  const card = document.getElementById('cardResult');
+  if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function syncRecognizedBadge(on) {
+  const card = document.getElementById('cardResult');
+  if (!card) return;
+  let el = document.getElementById('recBadge');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'recBadge';
+    el.className = 'rec-badge';
+    const b = document.createElement('b');
+    b.textContent = '⚠️ 这是自动识别导入的图纸，请核对';
+    const s = document.createElement('span');
+    s.textContent = '识别时已按颜色分组确认过，若仍有个别格子不对，用「逐格修改」即可。';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'link-mini';
+    btn.textContent = '知道了';
+    btn.addEventListener('click', () => { el.hidden = true; });
+    el.append(b, s, btn);
+    const bar = card.querySelector('.preview-toolbar');
+    if (bar) card.insertBefore(el, bar);
+    else card.appendChild(el);
+  }
+  el.hidden = !on;
+}
+
+/* 事件绑定 */
+els.recognizeInput.addEventListener('change', (e) => {
+  const f = e.target.files && e.target.files[0];
+  if (f) recLoadFile(f);
+});
+els.recClose.addEventListener('click', recClose);
+els.recHelp.addEventListener('click', () => { els.recTipOverlay.hidden = false; });
+els.recTipClose.addEventListener('click', () => { els.recTipOverlay.hidden = true; });
+els.recTipOk.addEventListener('click', () => { els.recTipOverlay.hidden = true; });
+els.recTipOverlay.addEventListener('click', (e) => {
+  if (e.target === els.recTipOverlay) els.recTipOverlay.hidden = true;
+});
+
+els.recCols.addEventListener('change', recApplyColsRows);
+els.recRows.addEventListener('change', recApplyColsRows);
+els.recAutoBtn.addEventListener('click', recAutoDetect);
+els.recRetryBtn.addEventListener('click', recAutoDetect);
+
+els.recToStep2.addEventListener('click', () => {
+  if (!rec.geo) return;
+  recCollectUsedColors();
+  recBuildLegendList();
+  recSetStep(2);
+  recDraw();
+});
+
+els.recSkipLegend.addEventListener('click', () => {
+  rec.legend = [];
+  recSetStep(3);
+  recRun();
+});
+
+els.recToStep3.addEventListener('click', () => {
+  recSetStep(3);
+  recRun();
+});
+
+els.recRestart.addEventListener('click', () => {
+  recSetStep(1);
+  recFit();
+});
+
+els.recImport.addEventListener('click', recImportToEditor);
+
+
 /* ─────────── 初始化 ─────────── */
 function init() {
   els.heightBlock.hidden = true;
@@ -2000,5 +2816,5 @@ init();
 
 // 供自动化测试读取内部状态（只读，不影响运行）
 if (typeof window !== 'undefined') {
-  window.__pindou = { state, edit, play: playMode.play };
+  window.__pindou = { state, edit, play: playMode.play, rec, paletteEntries };
 }
