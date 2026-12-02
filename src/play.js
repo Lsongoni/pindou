@@ -12,6 +12,8 @@
 
 const STORAGE_PREFIX = 'pindou.play.';
 
+import { majorOffset } from './render.js';
+
 export function createPlayMode({ getState, els, toast }) {
   const play = {
     active: false,
@@ -31,6 +33,12 @@ export function createPlayMode({ getState, els, toast }) {
     showCodes: true,
     // 默认开启：拼过的格子变暗，一眼能看出进度
     dimDone: true,
+    // 单色筛选时非目标色的保留程度。
+    // 之前写死 0.14，几乎看不见，用户没法靠其他颜色定位目标色在哪里；
+    // 「原色」= 1 表示完全不淡化，只靠描边凸显目标色。
+    fadeAlpha: 0.35,
+    // 单色筛选时给目标格描边，解决白色/浅色豆和白底融在一起看不清的问题
+    outlineTarget: true,
     // 当前图纸的存储 key
     storeKey: '',
   };
@@ -395,14 +403,27 @@ export function createPlayMode({ getState, els, toast }) {
         const c = palette[idx];
         const isDone = play.done[i] === 1;
 
-        // 单色筛选：非目标色变淡
+        // 单色筛选：非目标色按用户选的档位淡化
         let alpha = 1;
-        if (dimOn && idx !== play.filterIndex) alpha = 0.14;
+        if (dimOn && idx !== play.filterIndex) alpha = play.fadeAlpha;
 
         ctx.globalAlpha = alpha;
         ctx.fillStyle = c.hex;
         ctx.fillRect(px, py, cell, cell);
         ctx.globalAlpha = 1;
+
+        // 单色筛选时给目标格描边。
+        // 白豆、H19 这类浅色豆在不筛选时靠周围色块衬托还能看清，
+        // 一旦只有自己保留原色、其余全部淡化，就变成白底上的白块，
+        // 反而找不到位置了。所以按底色明暗选深浅两套描边色。
+        if (dimOn && idx === play.filterIndex && play.outlineTarget) {
+          // 浅色豆用深描边，深色豆用浅描边（和色号文字同一套判断）
+          ctx.strokeStyle = c.luma > 0.62 ? 'rgba(58,46,57,.85)' : 'rgba(255,255,255,.9)';
+          ctx.lineWidth = Math.max(1, cell * 0.09);
+          // 内缩半个线宽，避免描边溢出到相邻格
+          const lw = ctx.lineWidth;
+          ctx.strokeRect(px + lw / 2, py + lw / 2, cell - lw, cell - lw);
+        }
 
         // 已拼标记
         if (isDone && play.dimDone) {
@@ -430,15 +451,19 @@ export function createPlayMode({ getState, els, toast }) {
       ctx.stroke();
 
       // 每 10 格加粗，方便数格子
+      // 从 majorOffset 起算：52 格两端各留 1 格、104 格各留 2 格，
+      // 与实物底板刻线对齐，照着板拼不会数错行列。
+      const offX = majorOffset(cols);
+      const offY = majorOffset(rows);
       ctx.strokeStyle = 'rgba(61,40,23,.5)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      for (let x = 0; x <= cols; x += 10) {
+      for (let x = offX; x <= cols; x += 10) {
         const px = Math.round(x * cell) + 0.5;
         ctx.moveTo(px, 0);
         ctx.lineTo(px, rows * cell);
       }
-      for (let y = 0; y <= rows; y += 10) {
+      for (let y = offY; y <= rows; y += 10) {
         const py = Math.round(y * cell) + 0.5;
         ctx.moveTo(0, py);
         ctx.lineTo(cols * cell, py);
@@ -557,7 +582,7 @@ export function createPlayMode({ getState, els, toast }) {
       offsetHtml;
 
     draw();
-    if (play.filterIndex >= 0) updateFilterBar();
+    syncFadeRow();
   }
 
   /* ─────────── 单色筛选 ─────────── */
@@ -565,11 +590,31 @@ export function createPlayMode({ getState, els, toast }) {
   function setFilter(idx) {
     play.filterIndex = idx;
     buildPalette();
+    syncFadeRow();
     draw();
     if (idx >= 0) {
       const { palette } = getState();
       toast(`只看 ${palette[idx].code}`);
     }
+  }
+
+  /**
+   * 同步「底图淡化档位 / 目标描边」这一行的状态。
+   * 只有单色筛选时才显示——不筛选的时候它没有任何意义，
+   * 常驻反而会挤占手机屏幕的画布高度。
+   */
+  function syncFadeRow() {
+    const on = play.filterIndex >= 0;
+    if (els.playFadeRow) els.playFadeRow.hidden = !on;
+
+    if (els.playFadeModes) {
+      els.playFadeModes.querySelectorAll('.fade-btn').forEach((b) => {
+        b.classList.toggle('on', Number(b.dataset.fade) === play.fadeAlpha);
+      });
+    }
+    document.querySelectorAll('.tg[data-play="outline"]').forEach((b) => {
+      b.classList.toggle('on', play.outlineTarget);
+    });
   }
 
   /* ─────────── 底部色板 ─────────── */
@@ -627,6 +672,50 @@ export function createPlayMode({ getState, els, toast }) {
     });
   }
 
+  /* ─────────── 首次引导 ─────────── */
+
+  // 距离功能藏得比较深：它不是一个按钮，而是「连点两颗同色豆」的隐式操作。
+  // 老用户会了，新用户根本发现不了，所以第一次进拼豆模式主动弹一次，
+  // 之后靠提示条常驻文案 + 顶栏 ? 按钮重看。
+  const HINT_KEY = 'pindou.play.hint.distance.v1';
+  let guideTimer = 0;
+
+  function hasSeenGuide() {
+    try {
+      return localStorage.getItem(HINT_KEY) === '1';
+    } catch {
+      // 隐私模式下 localStorage 会抛异常，那就每次都当没看过，
+      // 但也不会弹得太频繁——只在本会话第一次进入时弹。
+      return play._seenGuide === true;
+    }
+  }
+
+  function markGuideSeen() {
+    play._seenGuide = true;
+    try {
+      localStorage.setItem(HINT_KEY, '1');
+    } catch {}
+  }
+
+  function showGuide(auto) {
+    if (!els.playGuide) return;
+    clearTimeout(guideTimer);
+    els.playGuide.hidden = false;
+    if (els.playHelp) els.playHelp.classList.add('on');
+    if (auto) {
+      // 自动弹出的会自己消失，避免挡住画布；手动点 ? 打开的则等用户自己关
+      guideTimer = setTimeout(hideGuide, 6000);
+    }
+  }
+
+  function hideGuide() {
+    clearTimeout(guideTimer);
+    if (!els.playGuide) return;
+    els.playGuide.hidden = true;
+    if (els.playHelp) els.playHelp.classList.remove('on');
+    markGuideSeen();
+  }
+
   /* ─────────── 进入 / 退出 ─────────── */
 
   function enter() {
@@ -647,14 +736,21 @@ export function createPlayMode({ getState, els, toast }) {
     }
 
     els.playOverlay.hidden = false;
-    els.playInfo.textContent = '点格子可以标记为已拼，再点一次恢复';
+    // 提示条常驻「标记 + 测距」两个功能，别只写标记
+    els.playInfo.textContent = '点格子标记已拼 · 点两颗同色豆可看相距几行几列';
     // 默认收起工具条，让画布占满屏幕
     els.playTools.hidden = true;
     if (els.playToolsToggle) els.playToolsToggle.classList.remove('on');
 
     prepare();
     buildPalette();
+    syncFadeRow();
     draw();
+
+    // 首次进来看过引导了就不再自动弹
+    if (!hasSeenGuide()) {
+      requestAnimationFrame(() => showGuide(true));
+    }
 
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
@@ -666,6 +762,7 @@ export function createPlayMode({ getState, els, toast }) {
 
   function exit() {
     play.active = false;
+    hideGuide();
     els.playOverlay.hidden = true;
     // 确保最后的进度落盘
     clearTimeout(saveTimer);
@@ -692,10 +789,30 @@ export function createPlayMode({ getState, els, toast }) {
       if (k === 'grid') play.showGrid = !play.showGrid;
       if (k === 'codes') play.showCodes = !play.showCodes;
       if (k === 'dim') play.dimDone = !play.dimDone;
-      btn.classList.toggle('on', play[k === 'grid' ? 'showGrid' : k === 'codes' ? 'showCodes' : 'dimDone']);
+      if (k === 'outline') play.outlineTarget = !play.outlineTarget;
+      const stateKey =
+        k === 'grid' ? 'showGrid' : k === 'codes' ? 'showCodes' : k === 'dim' ? 'dimDone' : 'outlineTarget';
+      btn.classList.toggle('on', play[stateKey]);
       draw();
     });
   });
+
+  /* 底图淡化档位 */
+  els.playFadeModes &&
+    els.playFadeModes.addEventListener('click', (e) => {
+      const btn = e.target.closest('.fade-btn');
+      if (!btn) return;
+      play.fadeAlpha = Number(btn.dataset.fade);
+      syncFadeRow();
+      draw();
+    });
+
+  /* 引导：手动重看 / 关闭 */
+  els.playHelp && els.playHelp.addEventListener('click', () => {
+    if (els.playGuide && !els.playGuide.hidden) hideGuide();
+    else showGuide(false);
+  });
+  els.playGuideOk && els.playGuideOk.addEventListener('click', hideGuide);
 
   els.playPalette.addEventListener('click', (e) => {
     const btn = e.target.closest('.play-chip');

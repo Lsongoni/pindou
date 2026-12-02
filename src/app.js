@@ -10,7 +10,7 @@ import {
   summarize,
   DEFAULT_ADJUST,
 } from './engine.js';
-import { drawPattern, exportSheet, makeGeom } from './render.js';
+import { drawPattern, exportSheet, makeGeom, majorOffset } from './render.js';
 import { createPlayMode } from './play.js';
 
 /* ─────────── 元素 ─────────── */
@@ -108,6 +108,11 @@ const els = {
   playInfo: $('playInfo'),
   playTools: $('playTools'),
   playToolsToggle: $('playToolsToggle'),
+  playHelp: $('playHelp'),
+  playGuide: $('playGuide'),
+  playGuideOk: $('playGuideOk'),
+  playFadeRow: $('playFadeRow'),
+  playFadeModes: $('playFadeModes'),
   playFilter: $('playFilter'),
   playFilterDot: $('playFilterDot'),
   playFilterCode: $('playFilterCode'),
@@ -208,24 +213,107 @@ function paletteLabel() {
 }
 
 /* ─────────── 图片载入 ─────────── */
+
+/**
+ * 按文件头「魔数」识别真实图片格式。
+ *
+ * 为什么不能只信 file.type / 扩展名：
+ * 用户从小红书、抖音这类 App 存下来的图，文件名经常被改掉甚至没有扩展名，
+ * 浏览器给出的 file.type 也可能是空字符串。之前用「type 或扩展名」白名单
+ * 提前拒绝，就会把一张完全正常的 JPEG 挡在门外，报「这个文件不是图片哦」。
+ * 现在改成读前 16 字节判真实格式，拷来的 .jfif、无扩展名文件都能认出来。
+ *
+ * @returns {string} 'jpeg' | 'png' | 'gif' | 'webp' | 'bmp' | 'avif' | 'heic' | ''
+ */
+export async function sniffImageType(file) {
+  let head;
+  try {
+    head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+  } catch {
+    return '';
+  }
+  if (head.length < 12) return '';
+
+  const b = (i) => head[i];
+  // JPEG: FF D8 FF
+  if (b(0) === 0xff && b(1) === 0xd8 && b(2) === 0xff) return 'jpeg';
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (b(0) === 0x89 && b(1) === 0x50 && b(2) === 0x4e && b(3) === 0x47) return 'png';
+  // GIF: "GIF8"
+  if (b(0) === 0x47 && b(1) === 0x49 && b(2) === 0x46 && b(3) === 0x38) return 'gif';
+  // BMP: "BM"
+  if (b(0) === 0x42 && b(1) === 0x4d) return 'bmp';
+  // RIFF....WEBP / RIFF....AVIF
+  const ascii = (from, len) => String.fromCharCode(...head.slice(from, from + len));
+  if (ascii(0, 4) === 'RIFF') {
+    const tag = ascii(8, 4);
+    if (tag === 'WEBP') return 'webp';
+    if (tag === 'AVIF' || tag === 'avis') return 'avif';
+  }
+  // ISO-BMFF 家族：offset 4 是 "ftyp"，后面跟 brand
+  if (ascii(4, 4) === 'ftyp') {
+    const brand = ascii(8, 4).toLowerCase();
+    if (/^hei[cfx]|^mif1|^msf1/.test(brand)) return 'heic';
+    if (/^avi[fs]/.test(brand)) return 'avif';
+  }
+  return '';
+}
+
+/** 浏览器能直接解码的格式（HEIC 除外，Safari/Chrome 都不支持） */
+const DECODABLE = new Set(['jpeg', 'png', 'gif', 'webp', 'bmp']);
+
 function loadImageFile(file) {
   if (!file) return;
-  if (!/^image\//.test(file.type) && !/\.(jpe?g|png|webp|gif|bmp)$/i.test(file.name)) {
-    toast('这个文件不是图片哦');
+
+  // 音视频直接拒，别把几十 MB 的片子读进内存
+  if (/^(video|audio)\//.test(file.type || '')) {
+    toast('这是音视频文件，请选一张图片');
     return;
   }
 
-  // 用 dataURL 而不是 objectURL：objectURL 一旦 revoke，
-  // 缩略图（以及后续可能的导出）就会变成破图。
   const reader = new FileReader();
-  reader.onload = () => {
-    const img = new Image();
-    img.onload = () => setImage(img, file.name);
-    img.onerror = () => toast('图片读取失败，换一张试试');
-    img.src = reader.result;
-  };
-  reader.onerror = () => toast('图片读取失败，换一张试试');
-  reader.readAsDataURL(file);
+
+  // 先嗅探真实格式，再决定是解码还是给出针对性提示
+  sniffImageType(file).then((kind) => {
+    if (kind === 'heic') {
+      toast(
+        'iPhone 的 HEIC 照片浏览器解不了。请到「照片」里编辑任一参数再存一份（会自动转 JPG），或改用「导出为 JPG」后再选。'
+      );
+      return;
+    }
+    if (kind === 'avif') {
+      toast('AVIF 格式部分浏览器还不支持，请先转成 JPG 或 PNG');
+      return;
+    }
+    if (kind && !DECODABLE.has(kind)) {
+      toast('这个格式暂不支持，请用 JPG / PNG / WebP');
+      return;
+    }
+
+    // kind 为空说明魔数不认识，但仍可能是能解码的图（比如少见的变体），
+    // 所以不在这里拒绝，交给下面的解码结果说话。
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        // 极小图（1×1 追踪像素之类）没意义，提前提示
+        if (img.naturalWidth < 2 || img.naturalHeight < 2) {
+          toast('这张图太小了，换一张清晰点的');
+          return;
+        }
+        setImage(img, file.name);
+      };
+      img.onerror = () => {
+        toast(
+          kind === ''
+            ? '这张图读不出来：可能不是图片，或文件已损坏占用'
+            : '图片解码失败，试试换成 JPG 或 PNG'
+        );
+      };
+      img.src = reader.result;
+    };
+    reader.onerror = () => toast('文件读取失败，换个位置再选一次试试');
+    reader.readAsDataURL(file);
+  });
 }
 
 function setImage(img, name) {
@@ -978,16 +1066,18 @@ function drawEditCanvas() {
   }
   ctx.stroke();
 
-  // 每 10 格加粗
+  // 每 10 格加粗（从 majorOffset 起算，两端留白对称，与实物底板刻线一致）
+  const offX = majorOffset(cols);
+  const offY = majorOffset(rows);
   ctx.strokeStyle = 'rgba(58,46,57,.45)';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  for (let x = 0; x <= cols; x += 10) {
+  for (let x = offX; x <= cols; x += 10) {
     const px = Math.round(x * cell) + 0.5;
     ctx.moveTo(px, 0);
     ctx.lineTo(px, rows * cell);
   }
-  for (let y = 0; y <= rows; y += 10) {
+  for (let y = offY; y <= rows; y += 10) {
     const py = Math.round(y * cell) + 0.5;
     ctx.moveTo(0, py);
     ctx.lineTo(cols * cell, py);

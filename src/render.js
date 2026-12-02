@@ -12,6 +12,24 @@ const YELLOW = '#ffd84d';
 
 /* ─────────── 几何 ─────────── */
 
+/**
+ * 粗线（每 majorEvery 格一条）的起始偏移。
+ *
+ * 实物拼豆底板的刻线不是从边角开始按满 10 格排的，而是**两端各留一小段、
+ * 中间全是整组**：52 钉板是「1 格 + 5 格×10 组 + 1 格」，104 钉板是
+ * 「2 格 + 10 格×10 组 + 2 格」。也就是余数平均分到两侧，不是全堆在
+ * 右侧和下侧——后者会让打印出来的图纸和手上的板对不上格。
+ *
+ * 取 floor 保证两侧差不超过 1 格（余数为奇数时右边多一格）。
+ *
+ * 边长为 1 组或更小时（如 8 格）没有「中间整组」可言，直接从头开始，
+ * 否则会把唯一一条粗线挤到中间，反而更难数。
+ */
+export function majorOffset(n, majorEvery = 10) {
+  if (n <= majorEvery) return 0;
+  return Math.floor((n % majorEvery) / 2);
+}
+
 export function makeGeom(cols, rows, cell, opts = {}) {
   // 标尺区宽度要装得下最长的编号（如 "120"）。
   // 与 drawRuler 里的字号保持一致，这样标尺不会浪费横向空间也不会挤到网格。
@@ -130,10 +148,14 @@ export function drawPattern(ctx, pattern, palette, opts) {
   }
 
   // 网格线
+  // 粗线位置按 majorOffset 居中：52 格时两端各留 1 格、104 格时各留 2 格，
+  // 与实物底板的刻线一一对应，用户照着板数格子不会错位。
   if (grid) {
+    const offX = majorOffset(cols, majorEvery);
+    const offY = majorOffset(rows, majorEvery);
     ctx.lineWidth = 1;
     for (let gx = 0; gx <= cols; gx++) {
-      const isMajor = gx % majorEvery === 0;
+      const isMajor = gx >= offX && (gx - offX) % majorEvery === 0;
       ctx.strokeStyle = isMajor ? 'rgba(58,46,57,.55)' : 'rgba(58,46,57,.18)';
       ctx.beginPath();
       const x = Math.round(ox + gx * cell) + 0.5;
@@ -142,7 +164,7 @@ export function drawPattern(ctx, pattern, palette, opts) {
       ctx.stroke();
     }
     for (let gy = 0; gy <= rows; gy++) {
-      const isMajor = gy % majorEvery === 0;
+      const isMajor = gy >= offY && (gy - offY) % majorEvery === 0;
       ctx.strokeStyle = isMajor ? 'rgba(58,46,57,.55)' : 'rgba(58,46,57,.18)';
       ctx.beginPath();
       const y = Math.round(oy + gy * cell) + 0.5;
@@ -279,6 +301,12 @@ function drawRuler(ctx, g, { ox, oy, cell, cols, rows, majorEvery }) {
 
   // 疏密步长：保证相邻编号至少隔 fs*2.2 的距离
   const step = pickStep(cell, fs * 2.2);
+
+  // 注意：编号位置**不**跟着粗线的 offset 走。
+  // 粗线要对齐实物底板（52 格两端各留 1 格、104 格各留 2 格），
+  // 但编号是给人数字用的，必须保持「10、20、30」这种整十习惯，
+  // 否则会出现「加粗的是 2、12、22」这种没人能顺下来的编号。
+  // 粗线错开半组、编号仍是整十，才是真实底板的样子。
 
   // 顶部列号
   ctx.textAlign = 'center';

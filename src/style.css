@@ -941,6 +941,8 @@ input[type="range"]::-moz-range-thumb {
   max-width: 1600px;
   margin: 0 auto;
   height: 100dvh;
+  /* 首次引导层用 absolute 定位盖在画布区，需要这里做定位基准 */
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1069,7 +1071,9 @@ input[type="range"]::-moz-range-thumb {
   padding: 10px;
   min-height: 140px;
   touch-action: none;
+  /* 定位基准：首次引导卡片浮在画布上方 */
   position: relative;
+  /* 引导卡片会被裁在这层内，不会盖住工具条和色板 */
   contain: layout paint;
 }
 #playCanvas {
@@ -1137,6 +1141,149 @@ input[type="range"]::-moz-range-thumb {
   color: var(--ink-soft);
   font-variant-numeric: tabular-nums;
 }
+
+/* ───────── 单色筛选：底图淡化档位 ───────── */
+.play-fade-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  background: rgba(255, 255, 255, .82);
+  border: 2px dashed var(--wood);
+  border-radius: 2px;
+  font-size: 12px;
+}
+.play-fade-row[hidden] { display: none !important; }
+.play-fade-label {
+  font-weight: 600;
+  color: var(--ink-soft);
+  flex: none;
+}
+.play-fade-modes {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+.fade-btn {
+  padding: 4px 10px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--white);
+  border: 2px solid var(--ink);
+  border-radius: 2px;
+  box-shadow: 2px 2px 0 var(--ink);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.fade-btn:active { transform: translate(2px, 2px); box-shadow: none; }
+.fade-btn.on {
+  background: var(--yellow);
+  box-shadow: 2px 2px 0 var(--pink), inset 0 0 0 2px var(--pink);
+}
+.play-fade-row .tg { margin-left: auto; }
+
+/* ───────── 首次引导卡片 ───────── */
+/* 做成「浮在画布上方的提示气泡」而不是模态框：
+   不铺遮罩、不拦手势，用户想先拼两颗也不会被挡住，
+   6 秒后自动消失，点「知道了」立即收起。 */
+.play-guide {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 14px 10px 0;
+  /* 不拦截画布手势 */
+  pointer-events: none;
+}
+.play-guide[hidden] { display: none !important; }
+.play-guide-card {
+  pointer-events: auto;
+  position: relative;
+  width: 100%;
+  max-width: 330px;
+  padding: 16px 16px 14px;
+  text-align: center;
+  background: var(--cream);
+  border: 3px solid var(--ink);
+  border-radius: 2px;
+  box-shadow: 4px 4px 0 var(--ink), 0 10px 24px rgba(24, 32, 18, .28);
+}
+/* 顶部小尖角，指向提示条，暗示这不是必须处理的弹窗 */
+.play-guide-card::before {
+  content: '';
+  position: absolute;
+  top: -11px;
+  left: 50%;
+  width: 16px; height: 16px;
+  margin-left: -8px;
+  background: var(--cream);
+  border-left: 3px solid var(--ink);
+  border-top: 3px solid var(--ink);
+  transform: rotate(45deg);
+}
+.play-guide-title {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.play-guide-demo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+.pg-dot {
+  width: 18px; height: 18px;
+  flex: none;
+  border: 2.5px solid var(--ink);
+  border-radius: 50%;
+  background: var(--pink);
+}
+.pg-path {
+  position: relative;
+  width: 78px;
+  height: 2px;
+  margin: 0 4px;
+  background: var(--ink);
+}
+.pg-path::after {
+  content: '';
+  position: absolute;
+  right: -1px;
+  top: 50%;
+  width: 8px; height: 8px;
+  border-right: 2px solid var(--ink);
+  border-bottom: 2px solid var(--ink);
+  transform: translateY(-50%) rotate(-45deg);
+}
+.pg-rel {
+  flex-basis: 100%;
+  margin-top: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--pink);
+  font-family: var(--font-mono);
+}
+.play-guide-text {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ink-soft);
+  text-align: left;
+}
+.play-guide-text b { color: var(--ink); }
 
 /* ───────── 开关 ───────── */
 .switch-row {

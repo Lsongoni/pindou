@@ -50,7 +50,7 @@
       <div class="dropzone" id="dropzone">
         <div class="dz-icon" aria-hidden="true">🖼️</div>
         <p class="dz-title">点这里选一张图片</p>
-        <p class="dz-hint">支持 JPG / PNG / WebP / GIF</p>
+        <p class="dz-hint">支持 JPG / PNG / WebP / GIF / BMP</p>
         <label class="btn btn-blue" for="fileInput">📷 选择图片</label>
         <input id="fileInput" type="file" accept="image/*" hidden />
         <button type="button" class="link-pink" id="sampleBtn">没有图片？用一张示例图试试 →</button>
@@ -379,6 +379,7 @@
       <button type="button" class="btn-done small" id="playClose">✓ 完成</button>
       <span class="play-progress" id="playProgress">0%</span>
       <button type="button" class="play-btn-icon" id="playToolsToggle" aria-label="工具">⚙</button>
+      <button type="button" class="play-btn-icon" id="playHelp" aria-label="用法提示">?</button>
     </div>
 
     <!-- 工具条：可收起，收起后只剩画布 -->
@@ -396,11 +397,42 @@
       </div>
     </div>
 
+    <!-- 单色筛选时的底图处理：淡化档位 + 目标格描边 -->
+    <div class="play-fade-row" id="playFadeRow" hidden>
+      <span class="play-fade-label">底图</span>
+      <div class="play-fade-modes" id="playFadeModes">
+        <button type="button" class="fade-btn" data-fade="1">原色</button>
+        <button type="button" class="fade-btn" data-fade="0.18">淡</button>
+        <button type="button" class="fade-btn on" data-fade="0.35">中</button>
+        <button type="button" class="fade-btn" data-fade="0.55">浓</button>
+      </div>
+      <button type="button" class="tg on" data-play="outline">目标描边</button>
+    </div>
+
     <!-- 坐标 / 计数提示：单行，占位小 -->
-    <div class="play-info" id="playInfo">点格子可以标记为已拼，再点一次恢复</div>
+    <div class="play-info" id="playInfo">点格子标记已拼 · 点两颗同色豆可看相距几行几列</div>
 
     <div class="play-canvas-wrap" id="playCanvasWrap">
       <canvas id="playCanvas"></canvas>
+
+      <!-- 首次进入的引导卡片（只弹一次，可点齿轮旁的 ? 重看）
+           放在画布内部，避免盖住提示条和淡化设置 -->
+      <div class="play-guide" id="playGuide" hidden>
+        <div class="play-guide-card">
+          <p class="play-guide-title">💡 想知道两颗豆隔多远？</p>
+          <div class="play-guide-demo" aria-hidden="true">
+            <span class="pg-dot a"></span>
+            <span class="pg-path"></span>
+            <span class="pg-dot b"></span>
+            <span class="pg-rel">往右 3 格 · 往下 2 格</span>
+          </div>
+          <p class="play-guide-text">
+            点一颗同色豆，再点第二颗，顶部就会告诉你
+            <b>相距几行几列、往哪个方向</b>。同一个色号连续点，就是一路往下数。
+          </p>
+          <button type="button" class="btn btn-yellow small" id="playGuideOk">知道了</button>
+        </div>
+      </div>
     </div>
 
     <!-- 底部快捷色板 -->
