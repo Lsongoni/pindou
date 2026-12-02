@@ -8,11 +8,13 @@ import {
   rasterize,
   generateWithColorLimit,
   summarize,
+  rgbToLab,
   DEFAULT_ADJUST,
 } from './engine.js';
 import { drawPattern, exportSheet, makeGeom, majorOffset } from './render.js';
 import { createPlayMode } from './play.js';
 import * as recognizeModule from './recognize.js';
+import { locateLegend } from './legend.js';
 
 /* ─────────── 元素 ─────────── */
 const $ = (id) => document.getElementById(id);
@@ -2039,6 +2041,8 @@ const rec = {
   clusterInfo: null,   // clusterWithLegend 的完整输出
   overrides: null,     // clusterId -> 用户确认的色号
   legend: [],
+  legendGeo: null,     // locateLegend() 的完整结果，画布上框出来给用户看
+  legendMs: 0,         // 定位耗时，用于界面上报「快不快」
   step: 1,
   scale: 1,
   tx: 0,
@@ -2107,7 +2111,46 @@ function recDraw() {
     ctx.stroke();
   }
 
+  // 第二步：把自动找到的图例框出来。
+  // 用户必须能看见「系统到底圈了哪些」——否则他无法判断这次自动识别靠不靠谱，
+  // 只能盲目相信，这比不给自动识别更糟。
+  if (rec.step === 2 && rec.legendGeo) drawLegendOverlay(ctx, rec.legendGeo, w);
+
   cv.style.transform = `translate3d(${rec.tx}px, ${rec.ty}px, 0) scale(${rec.scale})`;
+}
+
+/**
+ * 在识别画布上标出图例区。
+ *
+ * 只用两笔：整片区域一条外框，每个色块一格小框。
+ * 不加文字标签 —— 缩到整图时文字必然看不清，反而把色块糊住，
+ * 而条目数由下方列表负责表达，这里只需要「位置」这一个信息。
+ */
+function drawLegendOverlay(ctx, det, imgW) {
+  const [x0, y0, x1, y1] = det.bbox;
+  // 线宽按图宽算，缩到手机屏幕上也还看得见
+  const lw = Math.max(1.5, imgW * 0.0022);
+
+  ctx.save();
+  ctx.lineJoin = 'round';
+  // 色块框：绿色，标出每个条目实际切到的范围
+  ctx.lineWidth = Math.max(1, lw * 0.8);
+  ctx.strokeStyle = 'rgba(46, 189, 89, .95)';
+  ctx.beginPath();
+  for (const it of det.items) {
+    const [bx0, by0, bx1, by1] = it.swatchBox;
+    ctx.rect(bx0, by0, Math.max(1, bx1 - bx0), Math.max(1, by1 - by0));
+  }
+  ctx.stroke();
+
+  // 整片区域外框：在色块框外加一圈留白，两者不重叠才看得清
+  const pad = lw * 2;
+  ctx.lineWidth = lw;
+  ctx.strokeStyle = 'rgba(255, 122, 0, .95)';
+  ctx.setLineDash([lw * 4, lw * 3]);
+  ctx.strokeRect(x0 - pad, y0 - pad,
+    (x1 - x0) + pad * 2, (y1 - y0) + pad * 2);
+  ctx.restore();
 }
 
 function recFit() {
@@ -2130,6 +2173,39 @@ function recOpen() {
   recSetStep(1);
 }
 
+/**
+ * 把视图缩放到「图例区正好铺满画布」。
+ *
+ * 为什么必须有这一步：整张图缩到手机屏幕上时，图例条只有十几像素高，
+ * 橙框绿框全挤成一团，用户根本看不出系统圈了什么。而「让用户能看见、
+ * 能自己判断靠不靠谱」是这个功能的前提 —— 看不见就等于让他盲信。
+ *
+ * 只改 scale/tx/ty（走 CSS transform），不重设 canvas 尺寸，
+ * 这是本项目的一贯做法（见 AGENTS.md「画布像素量必须恒定」）。
+ */
+function recFocusLegend() {
+  const wrap = els.recCanvasWrap;
+  const img = rec.image;
+  const det = rec.legendGeo;
+  if (!img || !wrap || !det) return;
+
+  const vw = wrap.clientWidth;
+  const vh = wrap.clientHeight;
+  if (vw <= 0 || vh <= 0) return;
+
+  const [x0, y0, x1, y1] = det.bbox;
+  const bw = Math.max(1, x1 - x0);
+  const bh = Math.max(1, y1 - y0);
+  // 留 12% 边距，别让框贴着画布边缘 —— 贴着边缘时外框会被切掉一半
+  const pad = 1.24;
+  const s = Math.min(vw / (bw * pad), vh / (bh * pad));
+  rec.scale = Math.max(0.05, Math.min(6, s));
+  // 让图例中心落在画布中心
+  rec.tx = (vw - img.naturalWidth * rec.scale) / 2 + (img.naturalWidth / 2 - (x0 + x1) / 2) * rec.scale;
+  rec.ty = (vh - img.naturalHeight * rec.scale) / 2 + (img.naturalHeight / 2 - (y0 + y1) / 2) * rec.scale;
+  recDraw();
+}
+
 function recClose() {
   rec.active = false;
   els.recOverlay.hidden = true;
@@ -2138,6 +2214,8 @@ function recClose() {
   rec.geo = null;
   rec.result = null;
   rec.legend = [];
+  rec.legendGeo = null;
+  rec.legendMs = 0;
   els.recognizeInput.value = '';
 }
 
@@ -2304,12 +2382,12 @@ function recBuildLegendList() {
     box.className = 'rec-legend-msg ' + (ok ? 'ok' : 'warn');
     const b = document.createElement('b');
     b.textContent = ok
-      ? `✓ 读到 ${rec.legend.length} 个颜色`
-      : '这一版还不能自动读图例';
+      ? `✓ 找到图例，读到 ${rec.legend.length} 个色块`
+      : '没找到图例';
     const s = document.createElement('span');
     s.textContent = ok
-      ? '颜色会按这些色块比对，通常只需改 0~2 个'
-      : '没关系，下一步会按颜色自动分组，你再对照图纸图例逐组确认';
+      ? `图上已用橙框标出图例位置、绿框标出每个色块。${rec.legendMs}ms`
+      : '可能这张图本来就没有图例，或者图例不是「色块排成一排」的样式。下一步会按颜色自动分组，你再逐组核对色号。';
     box.append(b, s);
     els.recLegendStatus.appendChild(box);
   }
@@ -2327,9 +2405,15 @@ function recBuildLegendList() {
     el.className = 'rec-swatch';
     const dot = document.createElement('i');
     dot.style.background = item.hex;
-    const code = document.createElement('span');
-    code.textContent = item.code;
-    el.append(dot, code);
+    el.appendChild(dot);
+    // 色号还没读（那是另一套 OCR 的活）。这里不显示占位符「?」——
+    // 一排问号看起来像出错，而这一步真正准确的信息是**色块颜色本身**，
+    // 所以干脆只显示颜色，色号留给下一步的色簇列表。
+    if (item.code) {
+      const code = document.createElement('span');
+      code.textContent = item.code;
+      el.appendChild(code);
+    }
     if (item.count) {
       const n = document.createElement('em');
       n.textContent = item.count;
@@ -2337,98 +2421,117 @@ function recBuildLegendList() {
     }
     list.appendChild(el);
   }
+
+  // 在色块下面补一排输入框：照着图纸上的色号填一遍。
+  // 这样图例的「色块颜色」和「色号名」就绑上了，
+  // 全图按这个映射匹配能到 99%。
+  const editor = document.createElement('div');
+  editor.className = 'rec-legend-editor';
+  const tip = document.createElement('p');
+  tip.className = 'rec-tip';
+  tip.style.margin = '8px 0 4px';
+  tip.textContent = '照着图纸上的色号填（可留空，留空的颜色下一步自己核对）：';
+  editor.appendChild(tip);
+
+  const inpWrap = document.createElement('div');
+  inpWrap.className = 'rec-legend-inputs';
+  rec.legend.forEach((item, i) => {
+    const cell = document.createElement('label');
+    cell.className = 'rec-legend-cell';
+
+    const dot = document.createElement('i');
+    dot.style.background = item.hex;
+
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.id = `recLegendCode${i}`;
+    inp.className = 'rec-legend-code';
+    inp.value = item.code || '';
+    inp.placeholder = `#${i + 1}`;
+    inp.autocapitalize = 'characters';
+    inp.spellcheck = false;
+    inp.maxLength = 5;
+    inp.dataset.idx = String(i);
+    inp.addEventListener('input', () => {
+      const v = inp.value.trim().toUpperCase();
+      if (rec.legend[i]) rec.legend[i].code = v || null;
+      cell.classList.toggle('filled', !!v);
+    });
+    if (item.code) cell.classList.add('filled');
+
+    cell.append(dot, inp);
+    inpWrap.appendChild(cell);
+  });
+
+  editor.appendChild(inpWrap);
+
+  // 先删掉上一次插入的编辑器，否则每次重渲染都会叠一层（元素越堆越多，
+  // 事件监听也会重复绑定）
+  const prev = list.parentElement.querySelector('.rec-legend-editor');
+  if (prev && prev !== editor) prev.remove();
+  list.parentElement.insertBefore(editor, list.nextSibling);
 }
 
 /**
- * 候选色集：默认**不自动收窄**。
+ * 图例自动定位（见 src/legend.js）。
  *
- * 试过两种自动推断方案，都失败了，原因值得记录：
- *   A. 按「逐格取色的众数色号」收集 → 循环论证。取色本身会把相近色判错，
- *      再用判错的结果定义候选集，错色被留下、真色被滤掉。
- *      实测：漏 17 个真实色，混进 10 个杂色，准确率 91% → 74%。
- *   B. 按「印刷色聚类」收集 → 也失败，因为印刷色和色卡 HEX 有系统性偏移，
- *      聚类中心映射回色号时仍会跑偏。实测准确率 63.5%，比不用更差。
+ * 这一步以前是「按印刷色粗聚类，推荐几个大面积主色」——那条路走不通，
+ * 因为聚类中心映射回色号本身就会跑偏（实测准确率 63.5%，比不用更差）。
+ * 现在换成直接从图上找图例条：**图例上的色块是这张图最可信的颜色来源**，
+ * 它不是「猜这张图用了哪些色」，而是「读这张图上确实印了什么」。
  *
- * 结论：**这张图到底用了哪些色号，无法只靠颜色可靠地反推。**
- * 真正的图例条是唯一可信来源，但它需要用户框选（版式千变万化，
- * 自动定位不可靠），那是后续版本要做的事。
- *
- * 所以现在：默认走全色卡（221/291 色），准确率约 74%（r5 实测）。
- * 用户如果知道这张图用了哪些色，可以在这一步手动勾选来收窄候选，
- * 收窄后准确率能到 88%+ —— 但那是用户的判断，不是我们的猜测。
+ * 关键设计：这一版只取印刷色，不取色号。
+ *   - 印刷色是像素里直接量出来的，几乎不会错（同像素下与 Python 参考实现
+ *     逐项完全一致，见 _data/test-legend-samepixel.js）；
+ *   - 色号要靠 OCR，那是另一件事。没有色号时下游会退回色卡匹配，
+ *     有这个印刷色锚点，匹配精度已经远超「拿色卡 HEX 硬猜」。
+ * 所以这里把 code 留成 null，等色号识别补上。
  */
-function recCollectUsedColors() {
+function recLocateLegend() {
   rec.legend = [];
-  if (!rec.imageData || !rec.geo) return;
-  const { data, width: w, height: h } = rec.imageData;
-  const palette = getPalette(els.paletteSel.value);
-  const g = rec.geo;
+  rec.legendGeo = null;
+  if (!rec.imageData) return;
 
-  // 只推荐「明显是大面积主色」的几个，作为给用户的参考提示，
-  // 不自动用于收窄 —— 用不用由用户勾选决定。
-  const cells = [];
-  for (let j = 0; j < g.rows; j++) {
-    for (let i = 0; i < g.cols; i++) {
-      const s = recognizeModule.sampleCell(
-        data, w, h,
-        g.x0 + i * g.cellW, g.y0 + j * g.cellH,
-        g.cellW, g.cellH,
-      );
-      if (!s || !s.hasInk) continue;
-      cells.push(s.rgb);
-    }
+  let det = null;
+  const t0 = performance.now();
+  try {
+    det = locateLegend(rec.imageData);
+  } catch (err) {
+    // 定位失败不能拖垮整个识别流程 —— 图例读不到只是「要多核对几个」，
+    // 不是「功能坏了」，所以这里吞掉异常，走退化路径。
+    console.error(err);
   }
-  if (cells.length < 8) return;
+  rec.legendMs = Math.round(performance.now() - t0);
 
-  const CLUSTER_D = 26;
-  const clusters = [];
-  for (const c of cells) {
-    let hit = null;
-    for (const cl of clusters) {
-      const d = Math.hypot(c[0] - cl.center[0], c[1] - cl.center[1], c[2] - cl.center[2]);
-      if (d < CLUSTER_D) { hit = cl; break; }
-    }
-    if (hit) {
-      hit.members.push(c);
-      const n = hit.members.length;
-      hit.center = [
-        hit.center[0] + (c[0] - hit.center[0]) / n,
-        hit.center[1] + (c[1] - hit.center[1]) / n,
-        hit.center[2] + (c[2] - hit.center[2]) / n,
-      ];
-    } else {
-      clusters.push({ center: c.slice(), members: [c] });
-    }
-  }
+  if (!det || !det.items.length) return;
 
-  // 只推荐占豆格 1% 以上的大块主色
-  const minSize = Math.max(4, Math.round(cells.length * 0.01));
-  const picked = new Map();
-  for (const cl of clusters) {
-    if (cl.members.length < minSize) continue;
-    const m = recognizeModule.nearestIn(cl.center, palette, null);
-    if (!m) continue;
-    if (!picked.has(m.code)) {
-      picked.set(m.code, { code: m.code, hex: m.hex, n: cl.members.length });
-    }
-  }
+  rec.legendGeo = det;
+  rec.legend = det.items.map((it) => ({
+    code: null,                   // 色号由后续识别补，此处只保证印刷色
+    rgb: it.printedRgb,
+    hex: rgbToHex(it.printedRgb),
+    count: it.count,
+  }));
+}
 
-  rec.legend = [...picked.values()]
-    .sort((a, b) => b.n - a.n)
-    .slice(0, 40)
-    .map((x) => ({ code: x.code, hex: x.hex }));
+/** [r,g,b] → '#rrggbb'。图例小圆点用，不追求色彩管理。 */
+function rgbToHex(rgb) {
+  const h = (v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+  return `#${h(rgb[0])}${h(rgb[1])}${h(rgb[2])}`;
 }
 
 /**
- * 识别时使用的候选色号集合。
+ * 识别时用到的候选色号集合（收窄候选用）。
  *
- * 现在改为：**只用图例读到的色号**（如果读到了），否则用全色卡。
- * 图例色是从这张图上直接读出来的印刷色，比色卡 HEX 靠谱得多 ——
- * 实测用图例色匹配全图能到 99%，用色卡 HEX 只有 75%。
+ * 注意：图例这一步现在只产出印刷色（code 为 null），所以这个集合暂时是空的 ——
+ * 下游因此会走全色卡。这不是 bug，是刻意的分工：色号要等 OCR 补上之后，
+ * 这个集合才会真正有内容。**不要**为了「让它看起来有用」而用
+ * 「印刷色→最近色号」硬填，那等于把颜色猜测包装成图例读数，会让
+ * 用户以为色号是读出来的、其实还是猜的。
  */
 function recPickedCodes() {
   const out = new Set();
-  for (const item of rec.legend) out.add(item.code);
+  for (const item of rec.legend) if (item.code) out.add(item.code);
   return out;
 }
 
@@ -2489,31 +2592,77 @@ function recRun() {
   });
 }
 
-/** 用「当前确认的色号 + 各簇的印刷色」重建全图 */
+/**
+ * 用「当前确认的色号 + 各簇的印刷色」重建全图。
+ *
+ * 关键：色号可能还没确认（图例只读出了色块、没读出文字时，所有 code 都是 null）。
+ * 这时不能直接放弃 —— 用「临时标识」当色号占位，照样能把全图分好组，
+ * 只是每组暂时叫不出名字，等用户在图例列表里填上。
+ *
+ * 早期版本在这里 `if (!code) continue` 直接跳过，导致没有任何色号时
+ * printed 是空表、重建返回 null、整个步骤 3 白屏。这是实测踩到的坑。
+ */
 function recRebuild() {
   if (!rec.clusters || !rec.imageData) return;
   const palette = getPalette(els.paletteSel.value);
   const geo = rec.geo;
 
+  // 临时标识 → 色卡索引。色卡里没有的色号，临时挂到一个额外的索引上，
+  // 由 rebuildWithPrintedColors 的 palette 扩展机制处理。
+  const extra = [];
+  const indexOf = new Map();   // code 或临时标识 → palette 索引
+  for (let i = 0; i < palette.length; i++) indexOf.set(palette[i].code, i);
+
   // 色号 → 该色号在这张图上的实际印刷色
   const printed = new Map();
   for (const cl of rec.clusters) {
-    const code = rec.overrides.has(cl.clusterId) ? rec.overrides.get(cl.clusterId) : cl.code;
-    if (!code) continue;
-    if (!printed.has(code)) printed.set(code, cl.centerRgb);
+    const override = rec.overrides.get(cl.id);
+    const code = override || cl.code;
+    if (code) {
+      if (!printed.has(code)) printed.set(code, cl.centerRgb);
+      continue;
+    }
+    // 还没色号：用一个不可能与真实色号冲突的占位名。
+    // 注意要把 palette 项的所有字段补齐（lab / luma / index），
+    // 下游 rebuildWithPrintedColors 会用到 lab，缺了会静默丢格
+    // （实测：字段不全时 805 颗只剩 2 颗）。
+    const tmp = '?c' + cl.id;
+    if (!indexOf.has(tmp)) {
+      const lab = rgbToLab(
+        Math.round(cl.centerRgb[0]), Math.round(cl.centerRgb[1]), Math.round(cl.centerRgb[2]));
+      indexOf.set(tmp, palette.length + extra.length);
+      extra.push({
+        code: tmp,
+        hex: rgbToHex(cl.centerRgb),
+        rgb: cl.centerRgb,
+        r: Math.round(cl.centerRgb[0]),
+        g: Math.round(cl.centerRgb[1]),
+        b: Math.round(cl.centerRgb[2]),
+        lab,
+        luma: (0.299 * cl.centerRgb[0] + 0.587 * cl.centerRgb[1] + 0.114 * cl.centerRgb[2]) / 255,
+        index: palette.length + extra.length,
+        group: '?',
+      });
+    }
+    printed.set(tmp, cl.centerRgb);
   }
+
+  const pal2 = extra.length ? palette.concat(extra) : palette;
 
   let res = null;
   try {
-    res = recognizeModule.rebuildWithPrintedColors(rec.imageData, geo, printed, palette);
+    res = recognizeModule.rebuildWithPrintedColors(rec.imageData, geo, printed, pal2);
   } catch (err) {
     console.error(err);
   }
-  if (!res) return;
+  if (!res) {
+    if (els.recNote) els.recNote.textContent = '重建失败，请重试';
+    return;
+  }
 
-  // 把每一格映射回色号，供结果列表统计与导入使用
   const grid = res.grid;
-  const beadCount = grid.reduce((a, v) => a + (v >= 0 ? 1 : 0), 0);
+  let beadCount = 0;
+  for (let i = 0; i < grid.length; i++) if (grid[i] >= 0) beadCount++;
 
   rec.result = {
     ...geo,
@@ -2521,6 +2670,8 @@ function recRebuild() {
     beadCount,
     emptyCount: geo.cols * geo.rows - beadCount,
     lowConf: res.lowConf || [],
+    // 临时标识 → 色号名，供导入时还原
+    tmpNames: extra.reduce((m, e) => m.set(e.code, null), new Map()),
   };
 
   if (els.recNote) {
@@ -2547,7 +2698,7 @@ function recRenderStats() {
   const nClusters = rec.clusters ? rec.clusters.length : 0;
   const nChanged = rec.overrides ? rec.overrides.size : 0;
   const lowN = rec.clusters
-    ? rec.clusters.filter((c) => c.confidence === 'low' && !rec.overrides.has(c.clusterId)).length
+    ? rec.clusters.filter((c) => c.confidence === 'low' && !rec.overrides.has(c.id)).length
     : 0;
 
   els.recStats.replaceChildren();
@@ -2595,9 +2746,9 @@ function recRenderResults() {
   els.recResultList.replaceChildren();
   const list = rec.clusters.slice().sort((a, b) => b.count - a.count);
 
-  for (const cl of list) {
-    const code = rec.overrides.has(cl.clusterId) ? rec.overrides.get(cl.clusterId) : cl.code;
-    const isChanged = rec.overrides.has(cl.clusterId);
+  list.forEach((cl, rowIndex) => {
+    const code = rec.overrides.has(cl.id) ? rec.overrides.get(cl.id) : cl.code;
+    const isChanged = rec.overrides.has(cl.id);
     const pi = palette.findIndex((p) => p.code === code);
     const hex = pi >= 0 ? palette[pi].hex : '#cccccc';
 
@@ -2635,45 +2786,99 @@ function recRenderResults() {
       btn.appendChild(flag);
     }
 
-    btn.addEventListener('click', () => recEditCluster(cl, code));
+    btn.addEventListener('click', () => recEditCluster({ ...cl, _rowIndex: rowIndex }, code));
     els.recResultList.appendChild(btn);
-  }
+  });
 }
 
 /** 修改某个色簇的色号 */
 function recEditCluster(cluster, currentCode) {
   const palette = getPalette(els.paletteSel.value);
-  const printed = `rgb(${cluster.centerRgb.map((v) => Math.round(v)).join(',')})`;
 
-  // 优先给「图例里读到的色号」和「当前已用的色号」，
-  // 因为印刷色接近的色号基本都在这一小撮里，比在 221 色里翻快得多
+  // 不在列表项里直接放 input（那会和「点整行改色」的手势打架），
+  // 而是把这一行原地换成编辑态：一个输入框 + 几个快捷候选。
+  // 也不用 window.prompt —— 它会阻塞 JS 线程，headless 环境直接卡死。
+  const list = els.recResultList;
+  const rows = [...list.children];
+  const row = rows[cluster._rowIndex];
+  if (!row) return;
+
+  const wrap = document.createElement('div');
+  wrap.className = 'rec-cluster-edit';
+
+  const head = document.createElement('div');
+  head.className = 'rec-cluster-edit-head';
+  const dot = document.createElement('i');
+  dot.style.background = `rgb(${cluster.centerRgb.map((v) => Math.round(v)).join(',')})`;
+  const lab = document.createElement('span');
+  lab.textContent = `这块颜色 · ${cluster.count} 颗`;
+  head.append(dot, lab);
+
+  const inp = document.createElement('input');
+  inp.type = 'text';
+  inp.className = 'rec-cluster-input';
+  inp.value = currentCode || '';
+  inp.placeholder = '输入色号，如 A10';
+  inp.autocapitalize = 'characters';
+  inp.spellcheck = false;
+  inp.maxLength = 5;
+
+  const hint = document.createElement('div');
+  hint.className = 'rec-cluster-hint';
+
+  // 快捷候选：取图例里已填的色号 + 已经用上的色号
   const cand = new Set();
-  for (const item of rec.legend) cand.add(item.code);
+  for (const item of rec.legend) if (item.code) cand.add(item.code);
   for (const c of rec.clusters) {
-    const code = rec.overrides.has(c.clusterId) ? rec.overrides.get(c.clusterId) : c.code;
+    const code = rec.overrides.get(c.id) || c.code;
     if (code) cand.add(code);
   }
+  const quick = document.createElement('div');
+  quick.className = 'rec-cluster-quick';
+  [...cand].slice(0, 12).forEach((code) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'rec-quick-btn';
+    b.textContent = code;
+    b.addEventListener('click', () => { inp.value = code; });
+    quick.appendChild(b);
+  });
 
-  const list = [...cand].filter(Boolean);
-  const msg = `这块颜色是哪个色号？\n\n`
-    + `图上这块的颜色：${printed}\n`
-    + `当前判定：${currentCode || '未知'}\n\n`
-    + (list.length
-      ? `可选（这张图出现过的）：\n${list.join(' / ')}\n\n也可以直接输入其他色号：`
-      : '输入色号：');
-  const input = window.prompt(msg, currentCode || '');
-  if (!input) return;
+  const actions = document.createElement('div');
+  actions.className = 'rec-cluster-actions';
+  const ok = document.createElement('button');
+  ok.type = 'button';
+  ok.className = 'btn btn-yellow small';
+  ok.textContent = '确定';
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'btn btn-ghost small';
+  cancel.textContent = '取消';
 
-  const target = palette.find((p) => p.code.toLowerCase() === input.trim().toLowerCase());
-  if (!target) { toast('没找到这个色号'); return; }
+  const commit = () => {
+    const v = inp.value.trim().toUpperCase();
+    if (!v) { hint.textContent = '请输入色号'; return; }
+    const target = palette.find((p) => p.code.toUpperCase() === v);
+    if (!target) { hint.textContent = `色卡里没有「${v}」，检查一下拼写`; return; }
+    rec.overrides.set(cluster.id, target.code);
+    recRebuild();
+    recRenderStats();
+    recRenderResults();
+    recDraw();
+    toast(`已把 ${cluster.count} 颗改成 ${target.code}`);
+  };
 
-  rec.overrides.set(cluster.clusterId, target.code);
-  // 改一个颜色要把全图重建一次，因为印刷色表变了
-  recRebuild();
-  recRenderStats();
-  recRenderResults();
-  recDraw();
-  toast(`已把 ${cluster.count} 颗改成 ${target.code}`);
+  ok.addEventListener('click', commit);
+  cancel.addEventListener('click', () => recRenderResults());
+  inp.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') commit();
+    if (e.key === 'Escape') recRenderResults();
+  });
+
+  actions.append(ok, cancel);
+  wrap.append(head, inp, quick, actions, hint);
+  row.replaceWith(wrap);
+  requestAnimationFrame(() => inp.focus());
 }
 
 function recImportToEditor() {
@@ -2683,6 +2888,40 @@ function recImportToEditor() {
   // 必须回落到当前选中的色卡，否则 palette[idx] 取到 undefined。
   const palette = getPalette(els.paletteSel.value);
   state.palette = palette;
+
+  // 还有颜色没确认色号 → 不能导入。网格里存的是临时索引，
+  // 直接导入会产生一堆「?c0」「?c3」这种假色号，用户拿去没法买豆。
+  const pending = rec.clusters.filter((cl) => {
+    const code = rec.overrides.get(cl.id) || cl.code;
+    return !code;
+  });
+  if (pending.length) {
+    // 不用 window.alert：它会阻塞 JS 线程，在 headless/自动化环境里直接卡死。
+    // 改成「面板内红条 + toast」，既醒目又不阻塞。
+    toast(`还有 ${pending.length} 种颜色没填色号，请先确认`);
+    let warn = document.getElementById('recPendingWarn');
+    if (!warn) {
+      warn = document.createElement('div');
+      warn.id = 'recPendingWarn';
+      warn.className = 'rec-pending-warn';
+      els.recResultList.parentElement.insertBefore(warn, els.recResultList);
+    }
+    const names = pending
+      .slice(0, 8)
+      .map((cl) => `<li><i style="background:rgb(${cl.centerRgb.map((v) => Math.round(v)).join(',')})"></i>${cl.count} 颗</li>`)
+      .join('');
+    warn.innerHTML =
+      `<b>还有 ${pending.length} 种颜色没填色号，先确认再导入</b>` +
+      `<span>点下面列表里带「建议核对」的行，填上色号即可。</span>` +
+      `<ul>${names}</ul>`;
+    warn.hidden = false;
+    warn.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    return;
+  }
+
+  // 全部确认了就撤掉提醒
+  const oldWarn = document.getElementById('recPendingWarn');
+  if (oldWarn) oldWarn.remove();
 
   const grid = r.grid;
   const counts = new Map();
@@ -2773,10 +3012,16 @@ els.recRetryBtn.addEventListener('click', recAutoDetect);
 
 els.recToStep2.addEventListener('click', () => {
   if (!rec.geo) return;
-  recCollectUsedColors();
+  // 定位是这一版的全部价值所在：只读一次，切步骤时不再重算。
+  // 它失败时不能拦住用户 —— 图例读不到只是「要多核对几个」，
+  // 所以异常在 recLocateLegend 内部就被吞掉了，这里只关心结果是否为空。
+  recLocateLegend();
   recBuildLegendList();
   recSetStep(2);
-  recDraw();
+  // 找到了就自动拉到图例上：整图缩放下图例条只有十几像素高，
+  // 不放大等于没画。没找到就保持整图，让用户自己看。
+  if (rec.legendGeo) recFocusLegend();
+  else recDraw();
 });
 
 els.recSkipLegend.addEventListener('click', () => {

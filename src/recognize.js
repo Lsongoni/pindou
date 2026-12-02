@@ -828,16 +828,31 @@ export function clusterWithLegend(imageData, geo, legend, palette) {
   }
   if (cells.length < 4) return null;
 
-  /* 2. 图例色块 → Lab，作为锚点 */
+  /* 2. 图例色块 → Lab，作为锚点
+   *
+   * 关键设计：**没有色号名的图例项也照样用**。
+   *
+   * 图例里那个小色块的颜色是这张图上真实印出来的颜色，非常可靠；
+   * 而色号名要靠 OCR 读，准确率有限。所以两条信息要分开对待：
+   *   - 有色号名 → 直接作为「色号 → 印刷色」映射的锚点
+   *   - 没色号名 → 仍然当作锚点去做聚类配对，只是配对结果标记为「待用户填色号」
+   *
+   * 这样即使一个色号都读不出来，图例也能让色簇分组和用户看到的一致
+   * （用户对着图纸上的图例看图，比自己数色卡快得多）。
+   */
   const legendLab = [];
   const legendCodes = [];
+  const legendIsNamed = [];
   for (const item of (legend || [])) {
     const rgb = item.rgb;
     if (!rgb) continue;
-    if (!palette.some((p) => p.code === item.code)) continue;  // 色卡里没有的色号跳过
+    const code = item.code;
+    const known = code && palette.some((p) => p.code === code);
     legendLab.push(rgbToLab(rgb[0] | 0, rgb[1] | 0, rgb[2] | 0));
-    legendCodes.push(item.code);
+    legendCodes.push(known ? code : null);
+    legendIsNamed.push(!!known);
   }
+  const namedCount = legendIsNamed.filter(Boolean).length;
 
   /* 3. 调聚类求解器 */
   let sol = null;
@@ -849,8 +864,48 @@ export function clusterWithLegend(imageData, geo, legend, palette) {
   }
   if (!sol || !sol.clusters) return null;
 
+  /* 3b. 若锚点配对失败，兜底做一次「一对一最近邻」重配
+   *
+   * assignClusters 用连通分量法，优点是不会把「一簇对两图例」强行掰开；
+   * 但当簇数比图例多、或图例色块本身的印刷色和格内印刷色有细微差异
+   * （图例是纯色块、格子里印着字，取色方式不同）时，可能大面积配不上。
+   *
+   * 这里兜底：对没配上色号的簇，找最近的、还没被用掉的图例锚点补上。
+   * 只要求距离在合理范围内（印刷色差通常 < 30），避免乱配。
+   */
+  if (legendLab.length && sol.clusters.some((c) => !c.code)) {
+    const used = new Set(sol.clusters.filter((c) => c.code).map((c) => c.code));
+    const freeAnchors = [];
+    for (let i = 0; i < legendLab.length; i++) {
+      if (legendCodes[i] && !used.has(legendCodes[i])) freeAnchors.push(i);
+    }
+    // 按距离从小到大贪心补配
+    const cands = [];
+    for (const cl of sol.clusters) {
+      if (cl.code) continue;
+      const lab = rgbToLab(cl.center_rgb[0] | 0, cl.center_rgb[1] | 0, cl.center_rgb[2] | 0);
+      for (const ai of freeAnchors) {
+        const d = Math.hypot(lab[0] - legendLab[ai][0], lab[1] - legendLab[ai][1], lab[2] - legendLab[ai][2]);
+        cands.push({ d, cl, ai });
+      }
+    }
+    cands.sort((a, b) => a.d - b.d);
+    const doneClusters = new Set();
+    const doneAnchors = new Set();
+    for (const { d, cl, ai } of cands) {
+      if (doneClusters.has(cl.id) || doneAnchors.has(ai)) continue;
+      if (d > 40) break;                      // 差太远，不硬配
+      cl.code = legendCodes[ai];
+      cl.dist = d;
+      cl.confidence = d <= 12 ? 'high' : 'medium';
+      cl.action = 'keep';
+      doneClusters.add(cl.id);
+      doneAnchors.add(ai);
+    }
+  }
+
   /* 4. 没有图例时的兜底：用色卡 HEX 给每个簇推荐一个（不准，但用户能改） */
-  if (!legendCodes.length) {
+  if (!legendLab.length) {
     for (const cl of sol.clusters) {
       const lab = rgbToLab(cl.center_rgb[0] | 0, cl.center_rgb[1] | 0, cl.center_rgb[2] | 0);
       let best = -1;
@@ -887,24 +942,31 @@ export function clusterWithLegend(imageData, geo, legend, palette) {
     byCluster.get(best).push(cellIndex[k]);
   }
 
-  const clusters = sol.clusters.map((cl) => ({
-    id: cl.id,
-    centerRgb: cl.center_rgb,
-    count: cl.count,
-    code: cl.code,
-    dist: cl.dist,
-    secondCode: cl.second_code,
-    secondDist: cl.second_dist,
-    confidence: cl.confidence,
-    action: cl.action,
-    cells: byCluster.get(cl.id) || [],
-  }));
+  const clusters = sol.clusters.map((cl) => {
+    // 图例位置上没有色号名（OCR 没读出来）→ 这一簇的分组是对的，
+    // 但「叫什么色号」还得用户看图例自己填。所以强制标成待确认，
+    // 绝不拿一个猜出来的色号冒充「读到的」。
+    const named = !!cl.code;
+    return {
+      id: cl.id,
+      centerRgb: cl.center_rgb,
+      count: cl.count,
+      code: cl.code,
+      dist: cl.dist,
+      secondCode: cl.second_code,
+      secondDist: cl.second_dist,
+      confidence: named ? cl.confidence : 'low',
+      action: named ? cl.action : 'check',
+      cells: byCluster.get(cl.id) || [],
+    };
+  });
 
   return {
     clusters,
     sigma: sol.sigma,
     needCheck: clusters.filter((c) => c.action !== 'keep').length,
-    legendUsed: legendCodes.length,
+    legendUsed: namedCount,
+    legendAnchors: legendLab.length,
     totalCells: cells.length,
     cols,
     rows,
